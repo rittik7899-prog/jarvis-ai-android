@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Legacy backup exclusions for Android 11 and below -->
+    <exclude domain="file" path="datastore/jarvis_secrets.preferences_pb" />
+    <exclude domain="file" path="datastore/jarvis_secrets.preferences_pb.tmp" />
+    <exclude domain="sharedpref" path="jarvis_secrets.xml" />
+    <exclude domain="database" path="jarvis_ai.db" />
+</full-backup-content>

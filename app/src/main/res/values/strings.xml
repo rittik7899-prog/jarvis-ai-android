@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Configurable branding: update these strings before public Play Store release -->
+    <string name="app_name">JARVIS AI</string>
+    <string name="app_tagline">Personal AI Neural Assistant</string>
+    <string name="app_version_label">Version 1.0.0</string>
+    <string name="app_developer_note">Configurable BYOK Personal Assistant</string>
+
+    <!-- Accessibility Content Descriptions -->
+    <string name="cd_ai_core">Animated AI Core status indicator, currently %1$s. Double-tap to preview next state.</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_open_settings">Open settings</string>
+    <string name="cd_open_history">Open conversation history</string>
+    <string name="cd_toggle_theme">Toggle dark and light theme</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_welcome">System Ready</string>
+    <string name="dashboard_no_provider">No API key configured</string>
+    <string name="dashboard_setup_byok">Tap to configure BYOK provider</string>
+    <string name="dashboard_quick_actions">Core Actions</string>
+    <string name="dashboard_modules">System Modules</string>
+    <string name="dashboard_quick_commands">Quick Commands</string>
+    <string name="dashboard_recent_chats">Recent Conversations</string>
+    <string name="dashboard_no_chats_title">No conversations yet</string>
+    <string name="dashboard_no_chats_body">Configure an AI provider key in Providers, then launch a chat or voice session.</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_get_started">Enter System</string>
+    <string name="onboarding_page1_title">Meet Your Personal AI Core</string>
+    <string name="onboarding_page1_body">A fast, futuristic AMOLED command center for streaming AI chat, multilingual voice interaction, productivity tools, and smart device utilities.</string>
+    <string name="onboarding_page2_title">Private Bring-Your-Own-Key (BYOK)</string>
+    <string name="onboarding_page2_body">Connect OpenAI, Google Gemini, Anthropic Claude, or any OpenAI-compatible endpoint. API keys are encrypted locally on your device using Android Keystore AES-256-GCM and never leave your phone except to call your selected provider. Usage is billed directly by your AI provider.</string>
+    <string name="onboarding_page3_title">Permissions On Your Terms</string>
+    <string name="onboarding_page3_body">Grant optional permissions now or later when you actually use each feature. No hidden tracking, no hardware ID collection, and no unnecessary access.</string>
+    <string name="permission_mic_title">Microphone Access</string>
+    <string name="permission_mic_desc">Used only during active voice assistant sessions (EN, BN, HI).</string>
+    <string name="permission_notif_title">Notifications</string>
+    <string name="permission_notif_desc">Used to deliver scheduled reminders and routine alerts.</string>
+    <string name="permission_allow">Allow</string>
+    <string name="permission_granted">Granted</string>
+    <string name="permission_not_required">Optional on this Android version</string>
+</resources>
