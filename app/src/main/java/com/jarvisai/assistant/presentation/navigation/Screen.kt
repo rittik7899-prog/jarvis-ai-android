@@ -1,13 +1,23 @@
 package com.jarvisai.assistant.presentation.navigation
 
+import android.net.Uri
+
 /**
- * Type-safe string route definitions for all JARVIS AI Navigation Compose destinations.
+ * Type-safe route definitions for all JARVIS AI Navigation Compose destinations.
  */
 sealed class Screen(val route: String) {
     data object Splash : Screen("splash")
     data object Onboarding : Screen("onboarding")
     data object Dashboard : Screen("dashboard")
-    data object Chat : Screen("chat")
+    data object Chat : Screen("chat?conversationId={conversationId}") {
+        fun createRoute(conversationId: String? = null): String {
+            return if (conversationId.isNullOrBlank()) {
+                "chat"
+            } else {
+                "chat?conversationId=${Uri.encode(conversationId)}"
+            }
+        }
+    }
     data object Voice : Screen("voice")
     data object Providers : Screen("providers")
     data object Tools : Screen("tools")

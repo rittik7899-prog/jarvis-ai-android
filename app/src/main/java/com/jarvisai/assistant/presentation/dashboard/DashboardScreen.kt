@@ -78,6 +78,7 @@ fun DashboardScreen(
     onSelectCoreState: (AICoreState) -> Unit,
     onResetCoreState: () -> Unit,
     onOpenChat: () -> Unit,
+    onOpenRecentChat: (String) -> Unit,
     onOpenVoice: () -> Unit,
     onOpenTools: () -> Unit,
     onOpenProviders: () -> Unit,
@@ -517,7 +518,7 @@ fun DashboardScreen(
                     if (uiState.recentChats.isEmpty()) {
                         JarvisCard(
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = onOpenProviders
+                            onClick = onOpenChat
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -547,7 +548,7 @@ fun DashboardScreen(
                         uiState.recentChats.forEach { chat ->
                             JarvisCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                onClick = onOpenChat
+                                onClick = { onOpenRecentChat(chat.id) }
                             ) {
                                 Text(
                                     text = chat.title,

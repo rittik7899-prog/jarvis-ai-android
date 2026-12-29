@@ -3,7 +3,9 @@ package com.jarvisai.assistant.presentation.dashboard
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvisai.assistant.data.local.datastore.AppPreferences
+import com.jarvisai.assistant.data.local.db.dao.ConversationDao
 import com.jarvisai.assistant.domain.model.AICoreState
+import com.jarvisai.assistant.domain.model.RecentChatSummary
 import com.jarvisai.assistant.util.DeviceStatusProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -14,7 +16,8 @@ import kotlinx.coroutines.flow.update
 
 class DashboardViewModel(
     deviceStatusProvider: DeviceStatusProvider,
-    appPreferences: AppPreferences
+    appPreferences: AppPreferences,
+    conversationDao: ConversationDao
 ) : ViewModel() {
 
     private data class CorePreviewState(
@@ -29,20 +32,41 @@ class DashboardViewModel(
         appPreferences.activeProviderName,
         appPreferences.activeModelId,
         appPreferences.preferredLanguage,
+        conversationDao.observeRecentConversations(5),
         corePreview
-    ) { deviceStatus, providerName, modelId, languageTag, preview ->
+    ) { values ->
+        val deviceStatus = values[0] as com.jarvisai.assistant.domain.model.DeviceStatus
+        val providerName = values[1] as String?
+        val modelId = values[2] as String?
+        val languageTag = values[3] as String
+        @Suppress("UNCHECKED_CAST")
+        val conversations = values[4] as List<com.jarvisai.assistant.data.local.db.entity.ConversationEntity>
+        val preview = values[5] as CorePreviewState
+
         val resolvedCoreState = when {
             preview.isManualPreview -> preview.state
             !deviceStatus.isOnline -> AICoreState.OFFLINE
             else -> AICoreState.IDLE
         }
+
+        val summaries = conversations.map {
+            RecentChatSummary(
+                id = it.id,
+                title = it.title,
+                lastMessagePreview = it.lastMessagePreview.ifBlank { "Tap to continue conversation" },
+                providerLabel = it.providerLabel,
+                updatedAtEpochMs = it.updatedAtEpochMs
+            )
+        }
+
         DashboardUiState(
             coreState = resolvedCoreState,
             isPreviewingCoreState = preview.isManualPreview,
             deviceStatus = deviceStatus,
             activeProviderName = providerName,
             activeModelId = modelId,
-            preferredLanguageTag = languageTag
+            preferredLanguageTag = languageTag,
+            recentChats = summaries
         )
     }.stateIn(
         scope = viewModelScope,
@@ -50,10 +74,6 @@ class DashboardViewModel(
         initialValue = DashboardUiState()
     )
 
-    /**
-     * Cycles through all 6 AI Core animation states so the user can visually verify
-     * Idle, Listening, Thinking, Speaking, Error, and Offline modes directly on the Dashboard.
-     */
     fun cycleCorePreviewState() {
         val currentLiveState = uiState.value.coreState
         corePreview.update {

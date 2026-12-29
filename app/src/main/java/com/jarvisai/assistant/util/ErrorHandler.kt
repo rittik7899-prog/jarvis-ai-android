@@ -48,13 +48,20 @@ object ErrorHandler {
         Regex("sk-[A-Za-z0-9_\\-]{8,}"),
         Regex("AIza[A-Za-z0-9_\\-]{10,}"),
         Regex("sk-ant-[A-Za-z0-9_\\-]{8,}"),
-        Regex("Bearer\\s+[A-Za-z0-9._\\-]{8,}", RegexOption.IGNORE_CASE)
+        Regex("Bearer\\s+[A-Za-z0-9._\\-]{8,}", RegexOption.IGNORE_CASE),
+        Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE)
     )
 
     fun redactPotentialSecrets(input: String): String {
         var result = input
         for (pattern in secretPatterns) {
-            result = pattern.replace(result, "[REDACTED]")
+            result = pattern.replace(result) { match ->
+                if (match.groupValues.size > 1 && match.groupValues[1].isNotEmpty()) {
+                    "${match.groupValues[1]}[REDACTED]"
+                } else {
+                    "[REDACTED]"
+                }
+            }
         }
         return result
     }
