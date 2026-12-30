@@ -9,13 +9,17 @@ sealed class Screen(val route: String) {
     data object Splash : Screen("splash")
     data object Onboarding : Screen("onboarding")
     data object Dashboard : Screen("dashboard")
-    data object Chat : Screen("chat?conversationId={conversationId}") {
-        fun createRoute(conversationId: String? = null): String {
-            return if (conversationId.isNullOrBlank()) {
-                "chat"
-            } else {
-                "chat?conversationId=${Uri.encode(conversationId)}"
+    data object Chat : Screen("chat?conversationId={conversationId}&initialPrompt={initialPrompt}") {
+        fun createRoute(conversationId: String? = null, initialPrompt: String? = null): String {
+            val params = buildList {
+                if (!conversationId.isNullOrBlank()) {
+                    add("conversationId=${Uri.encode(conversationId)}")
+                }
+                if (!initialPrompt.isNullOrBlank()) {
+                    add("initialPrompt=${Uri.encode(initialPrompt)}")
+                }
             }
+            return if (params.isEmpty()) "chat" else "chat?${params.joinToString("&")}"
         }
     }
     data object Voice : Screen("voice")

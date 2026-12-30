@@ -16,12 +16,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -57,9 +61,15 @@ private val SupportedLanguageOptions = listOf(
 fun SettingsScreen(
     isDarkTheme: Boolean,
     preferredLanguageTag: String,
+    autoFallbackFreeAi: Boolean,
+    hudSfxEnabled: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
     onSelectLanguage: (String) -> Unit,
+    onToggleAutoFallbackFreeAi: (Boolean) -> Unit,
+    onToggleHudSfx: (Boolean) -> Unit,
     onOpenProviders: () -> Unit,
+    onOpenMemory: () -> Unit,
+    onOpenNotifications: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     onOpenAbout: () -> Unit,
     onBack: () -> Unit
@@ -170,12 +180,79 @@ fun SettingsScreen(
                     }
                 }
 
+                SectionHeader(title = "Assistant Intelligence & Audio")
+                JarvisCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(imageVector = Icons.Rounded.AutoAwesome, contentDescription = null, tint = ext.green)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Auto-Fallback to Free AI", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Use Free AI automatically if a keyed provider fails",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = autoFallbackFreeAi,
+                            onCheckedChange = onToggleAutoFallbackFreeAi
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(imageVector = Icons.Rounded.GraphicEq, contentDescription = null, tint = ext.cyan)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("HUD Sound Effects", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Sci-fi audio cues on voice wake, send & reply",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = hudSfxEnabled,
+                            onCheckedChange = onToggleHudSfx
+                        )
+                    }
+                }
+
                 SectionHeader(title = "System & Security")
                 SettingsNavCard(
                     icon = Icons.Rounded.Key,
-                    title = "AI Providers & API Keys",
-                    subtitle = "BYOK OpenAI, Gemini, Claude & Custom",
+                    title = "AI Providers (Free + BYOK Keys)",
+                    subtitle = "Built-in Free AI, Groq, Gemini, OpenAI, Claude & Custom",
                     onClick = onOpenProviders
+                )
+                SettingsNavCard(
+                    icon = Icons.Rounded.Memory,
+                    title = "AI Memory",
+                    subtitle = "Opt-in personal context & export",
+                    onClick = onOpenMemory
+                )
+                SettingsNavCard(
+                    icon = Icons.Rounded.Notifications,
+                    title = "Notifications & Alerts",
+                    subtitle = "Channels, permissions & history",
+                    onClick = onOpenNotifications
                 )
                 SettingsNavCard(
                     icon = Icons.Rounded.Shield,

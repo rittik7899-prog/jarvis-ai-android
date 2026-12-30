@@ -1,10 +1,14 @@
 package com.jarvisai.assistant.presentation.chat
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvisai.assistant.data.device.DeviceActionController
+import com.jarvisai.assistant.data.local.datastore.AppPreferences
 import com.jarvisai.assistant.data.local.db.entity.ChatMessageEntity
 import com.jarvisai.assistant.data.local.db.entity.PersonalityProfileEntity
 import com.jarvisai.assistant.data.local.db.entity.ProviderConfigEntity
@@ -13,13 +17,17 @@ import com.jarvisai.assistant.data.repository.ChatRepository
 import com.jarvisai.assistant.data.repository.PersonalityRepository
 import com.jarvisai.assistant.data.repository.ProviderRepository
 import com.jarvisai.assistant.domain.action.DeviceCommandParser
+import com.jarvisai.assistant.util.HudSoundEffects
 import com.jarvisai.assistant.util.MediaExtractors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.UUID
 
 data class PendingAttachment(
     val label: String,
@@ -38,6 +46,8 @@ data class ChatUiState(
     val activePersonality: PersonalityProfileEntity? = null,
     val customSystemPromptOverride: String = "",
     val pendingAttachment: PendingAttachment? = null,
+    val webSearchEnabled: Boolean = false,
+    val speakingMessageId: String? = null,
     val statusBanner: String? = null
 )
 
@@ -46,7 +56,9 @@ class ChatViewModel(
     private val chatRepository: ChatRepository,
     private val providerRepository: ProviderRepository,
     private val personalityRepository: PersonalityRepository,
-    private val deviceActionController: DeviceActionController
+    private val deviceActionController: DeviceActionController,
+    private val appPreferences: AppPreferences,
+    private val hudSoundEffects: HudSoundEffects
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -54,9 +66,34 @@ class ChatViewModel(
 
     private var messagesJob: Job? = null
     private var streamJob: Job? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var consumedInitialPrompt: String? = null
 
     init {
         refreshContext()
+        initTts()
+    }
+
+    private fun initTts() {
+        tts = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+            }
+        }
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) {
+                _uiState.update { it.copy(speakingMessageId = null) }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                _uiState.update { it.copy(speakingMessageId = null) }
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                _uiState.update { it.copy(speakingMessageId = null) }
+            }
+        })
     }
 
     fun refreshContext() {
@@ -72,8 +109,18 @@ class ChatViewModel(
         }
     }
 
-    fun openConversation(conversationId: String?) {
+    fun openConversation(conversationId: String?, initialPrompt: String? = null) {
         refreshContext()
+        if (!initialPrompt.isNullOrBlank() && consumedInitialPrompt != initialPrompt) {
+            consumedInitialPrompt = initialPrompt
+            if (conversationId.isNullOrBlank()) {
+                startNewConversation()
+            } else {
+                subscribeToConversation(conversationId)
+            }
+            sendMessage(initialPrompt)
+            return
+        }
         if (conversationId.isNullOrBlank()) {
             if (_uiState.value.conversationId == null) {
                 startNewConversation()
@@ -119,6 +166,10 @@ class ChatViewModel(
 
     fun setSystemPromptOverride(prompt: String) {
         _uiState.update { it.copy(customSystemPromptOverride = prompt) }
+    }
+
+    fun toggleWebSearch() {
+        _uiState.update { it.copy(webSearchEnabled = !it.webSearchEnabled) }
     }
 
     fun attachImage(uri: Uri) {
@@ -174,6 +225,8 @@ class ChatViewModel(
         if (trimmed.isEmpty() && attachment == null) return
         if (_uiState.value.isStreaming) return
 
+        hudSoundEffects.playSend()
+
         viewModelScope.launch {
             refreshContext()
             val convId = _uiState.value.conversationId ?: run {
@@ -199,7 +252,6 @@ class ChatViewModel(
             )
             _uiState.update { it.copy(pendingAttachment = null, statusBanner = null) }
 
-            // Check local device action first if no attachment was supplied
             if (attachment == null) {
                 val localCommand = DeviceCommandParser.parse(trimmed)
                 if (localCommand != null) {
@@ -211,6 +263,7 @@ class ChatViewModel(
                         providerLabel = "Device Action",
                         isError = !result.executed
                     )
+                    if (result.executed) hudSoundEffects.playComplete() else hudSoundEffects.playError()
                     return@launch
                 }
             }
@@ -230,7 +283,7 @@ class ChatViewModel(
     ) {
         streamJob?.cancel()
         val provider = _uiState.value.activeProvider
-        val providerLabel = provider?.let { "${it.name} • ${it.modelId}" }
+        val providerLabel = provider?.let { "${it.name} • ${it.modelId}" } ?: "Free AI"
 
         _uiState.update { it.copy(isStreaming = true, streamingText = "") }
 
@@ -240,7 +293,8 @@ class ChatViewModel(
                 conversationId = conversationId,
                 imageBase64 = imageBase64,
                 imageMimeType = imageMimeType,
-                systemPromptOverride = _uiState.value.customSystemPromptOverride
+                systemPromptOverride = _uiState.value.customSystemPromptOverride,
+                useWebSearch = _uiState.value.webSearchEnabled
             ).collect { event ->
                 when (event) {
                     is AiStreamEvent.Delta -> {
@@ -249,6 +303,7 @@ class ChatViewModel(
                     is AiStreamEvent.Completed -> {
                         completed = true
                         _uiState.update { it.copy(isStreaming = false, streamingText = "") }
+                        hudSoundEffects.playComplete()
                         chatRepository.appendMessage(
                             conversationId = conversationId,
                             role = "assistant",
@@ -260,6 +315,7 @@ class ChatViewModel(
                         completed = true
                         val partial = _uiState.value.streamingText
                         _uiState.update { it.copy(isStreaming = false, streamingText = "") }
+                        hudSoundEffects.playError()
                         val body = if (partial.isNotBlank()) {
                             "$partial\n\n[Interrupted: ${event.message}]"
                         } else {
@@ -321,7 +377,46 @@ class ChatViewModel(
         }
     }
 
+    fun toggleSpeakMessage(message: ChatMessageEntity) {
+        if (_uiState.value.speakingMessageId == message.id) {
+            runCatching { tts?.stop() }
+            _uiState.update { it.copy(speakingMessageId = null) }
+            return
+        }
+        if (!ttsReady) return
+        viewModelScope.launch {
+            val langTag = appPreferences.preferredLanguage.first()
+            tts?.language = Locale.forLanguageTag(langTag)
+            val clean = message.content
+                .replace(Regex("""```[\s\S]*?```"""), " code block ")
+                .replace("*", "")
+                .replace("#", "")
+                .trim()
+            if (clean.isNotEmpty()) {
+                _uiState.update { it.copy(speakingMessageId = message.id) }
+                tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+            }
+        }
+    }
+
+    fun buildExportIntent(onReady: (Intent) -> Unit) {
+        val convId = _uiState.value.conversationId ?: return
+        viewModelScope.launch {
+            chatRepository.shareConversationIntent(convId)?.let(onReady)
+        }
+    }
+
     fun clearBanner() {
         _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        streamJob?.cancel()
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        tts = null
     }
 }

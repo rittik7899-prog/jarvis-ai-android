@@ -6,7 +6,6 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,15 +35,21 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +87,7 @@ import java.util.Locale
 fun ChatScreen(
     viewModel: ChatViewModel,
     conversationId: String?,
+    initialPrompt: String?,
     onBack: () -> Unit,
     onOpenProviders: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -91,11 +97,12 @@ fun ChatScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val ext = JarvisTheme.extendedColors
     val listState = rememberLazyListState()
+    val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
     var showPromptDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(conversationId) {
-        viewModel.openConversation(conversationId)
+    LaunchedEffect(conversationId, initialPrompt) {
+        viewModel.openConversation(conversationId, initialPrompt)
     }
 
     LaunchedEffect(uiState.messages.size, uiState.streamingText) {
@@ -145,14 +152,23 @@ fun ChatScreen(
             JarvisTopBar(
                 title = uiState.conversationTitle,
                 subtitle = uiState.activeProvider?.let { "${it.name} • ${it.modelId}" }
-                    ?: "Device Commands Ready • Add API Key for AI",
+                    ?: "Free AI Ready",
                 onBack = onBack,
                 actions = {
+                    IconButton(onClick = onOpenProviders) {
+                        Icon(Icons.Rounded.Key, contentDescription = "Providers", tint = ext.cyan)
+                    }
                     IconButton(onClick = onOpenVoice) {
                         Icon(Icons.Rounded.GraphicEq, contentDescription = "Voice mode", tint = ext.green)
                     }
-                    IconButton(onClick = { showPromptDialog = true }) {
-                        Icon(Icons.Rounded.Psychology, contentDescription = "System prompt")
+                    if (uiState.conversationId != null) {
+                        IconButton(onClick = {
+                            viewModel.buildExportIntent { intent ->
+                                context.startActivity(Intent.createChooser(intent, "Export Conversation"))
+                            }
+                        }) {
+                            Icon(Icons.Rounded.Share, contentDescription = "Export chat")
+                        }
                     }
                     IconButton(onClick = onOpenHistory) {
                         Icon(Icons.Rounded.History, contentDescription = "History")
@@ -162,38 +178,6 @@ fun ChatScreen(
                     }
                 }
             )
-
-            if (uiState.activeProvider == null) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    shape = MaterialTheme.shapes.small,
-                    color = ext.cyan.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, ext.cyan.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Add a BYOK API key for AI chat. Device commands (open apps, send message, torch) work right away.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(onClick = onOpenProviders) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Setup")
-                        }
-                    }
-                }
-            }
 
             if (uiState.statusBanner != null) {
                 Row(
@@ -219,22 +203,24 @@ fun ChatScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "JARVIS Command & AI Chat",
+                            text = "JARVIS Neural Command & Chat",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Ask AI anything, attach a PDF or image, or type/speak commands like:",
+                            text = "Chat with Free AI (or your own API key), search the web, or control your phone:",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         val starters = listOf(
+                            "Weather in Kolkata",
                             "Open YouTube",
+                            "Search YouTube for lo-fi music",
                             "Send WhatsApp message saying Hello",
                             "Turn on flashlight",
-                            "Remind me in 5 minutes to stretch",
+                            "Remind me in 5 minutes to drink water",
                             "Explain quantum computing simply"
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,6 +248,10 @@ fun ChatScreen(
                         items(uiState.messages, key = { it.id }) { msg ->
                             ChatMessageBubble(
                                 message = msg,
+                                isSpeaking = uiState.speakingMessageId == msg.id,
+                                onToggleSpeak = if (msg.role == "assistant") {
+                                    { viewModel.toggleSpeakMessage(msg) }
+                                } else null,
                                 onRetry = if (msg.isError && msg == uiState.messages.lastOrNull()) {
                                     viewModel::retryLastMessage
                                 } else null
@@ -279,6 +269,8 @@ fun ChatScreen(
                                         providerLabel = uiState.activeProvider?.let { "${it.name} • ${it.modelId}" },
                                         createdAtEpochMs = System.currentTimeMillis()
                                     ),
+                                    isSpeaking = false,
+                                    onToggleSpeak = null,
                                     onRetry = null
                                 )
                             }
@@ -310,6 +302,16 @@ fun ChatScreen(
                     .padding(horizontal = 14.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                FilterChip(
+                    selected = uiState.webSearchEnabled,
+                    onClick = viewModel::toggleWebSearch,
+                    label = { Text("Web Search", style = MaterialTheme.typography.labelSmall) },
+                    leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ext.green.copy(alpha = 0.16f),
+                        selectedLabelColor = ext.green
+                    )
+                )
                 AssistChip(
                     onClick = { imagePicker.launch("image/*") },
                     label = { Text("Image", style = MaterialTheme.typography.labelSmall) },
@@ -329,6 +331,10 @@ fun ChatScreen(
                         )
                     },
                     leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                )
+                AssistChip(
+                    onClick = { showPromptDialog = true },
+                    label = { Text("Prompt", style = MaterialTheme.typography.labelSmall) }
                 )
             }
 
@@ -354,7 +360,7 @@ fun ChatScreen(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("Ask AI or speak/type a command...") },
+                    placeholder = { Text("Ask AI or type a command...") },
                     maxLines = 4,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(22.dp)
@@ -424,6 +430,8 @@ fun ChatScreen(
 @Composable
 private fun ChatMessageBubble(
     message: ChatMessageEntity,
+    isSpeaking: Boolean,
+    onToggleSpeak: (() -> Unit)?,
     onRetry: (() -> Unit)?
 ) {
     val ext = JarvisTheme.extendedColors
@@ -484,9 +492,20 @@ private fun ChatMessageBubble(
                     Text(
                         text = listOfNotNull(message.providerLabel, timeText).joinToString(" • "),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onToggleSpeak != null) {
+                            IconButton(onClick = onToggleSpeak, modifier = Modifier.size(26.dp)) {
+                                Icon(
+                                    imageVector = if (isSpeaking) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                    contentDescription = if (isSpeaking) "Stop audio" else "Speak reply",
+                                    tint = if (isSpeaking) ext.green else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
                         if (onRetry != null) {
                             IconButton(onClick = onRetry, modifier = Modifier.size(26.dp)) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = "Retry", modifier = Modifier.size(15.dp))

@@ -23,7 +23,7 @@ class DeviceCommandParserTest {
     }
 
     @Test
-    fun `parses WhatsApp and SMS message commands`() {
+    fun `parses WhatsApp, SMS, and Email commands`() {
         val wa = DeviceCommandParser.parse("Send WhatsApp message to Rahul saying I am on the way")
         assertTrue(wa is DeviceCommand.SendMessage)
         val waCmd = wa as DeviceCommand.SendMessage
@@ -41,6 +41,32 @@ class DeviceCommandParserTest {
         val bn = DeviceCommandParser.parse("message pathao Good morning")
         assertTrue(bn is DeviceCommand.SendMessage)
         assertEquals("Good morning", (bn as DeviceCommand.SendMessage).body)
+
+        val email = DeviceCommandParser.parse("Send email to test@example.com saying Project ready")
+        assertTrue(email is DeviceCommand.SendEmail)
+        assertEquals("test@example.com", (email as DeviceCommand.SendEmail).recipient)
+    }
+
+    @Test
+    fun `parses weather, YouTube search, web search, maps, battery, and time`() {
+        val weather = DeviceCommandParser.parse("Weather in Kolkata")
+        assertTrue(weather is DeviceCommand.CheckWeather)
+        assertEquals("Kolkata", (weather as DeviceCommand.CheckWeather).city)
+
+        val ytSearch = DeviceCommandParser.parse("Search YouTube for lo-fi music")
+        assertTrue(ytSearch is DeviceCommand.SearchYouTube)
+        assertEquals("lo-fi music", (ytSearch as DeviceCommand.SearchYouTube).query)
+
+        val webSearch = DeviceCommandParser.parse("Search Google for Kotlin coroutines")
+        assertTrue(webSearch is DeviceCommand.SearchWeb)
+        assertEquals("Kotlin coroutines", (webSearch as DeviceCommand.SearchWeb).query)
+
+        val map = DeviceCommandParser.parse("Navigate to Howrah Station")
+        assertTrue(map is DeviceCommand.OpenMap)
+        assertEquals("Howrah Station", (map as DeviceCommand.OpenMap).place)
+
+        assertEquals(DeviceCommand.CheckBatteryStatus, DeviceCommandParser.parse("battery koto"))
+        assertEquals(DeviceCommand.CheckTimeDate, DeviceCommandParser.parse("what time is it"))
     }
 
     @Test

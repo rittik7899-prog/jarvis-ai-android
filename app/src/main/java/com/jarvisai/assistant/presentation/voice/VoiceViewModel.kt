@@ -18,6 +18,7 @@ import com.jarvisai.assistant.data.repository.ProviderRepository
 import com.jarvisai.assistant.domain.action.DeviceCommandParser
 import com.jarvisai.assistant.domain.model.AICoreState
 import com.jarvisai.assistant.util.Constants
+import com.jarvisai.assistant.util.HudSoundEffects
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +53,8 @@ class VoiceViewModel(
     private val chatRepository: ChatRepository,
     private val providerRepository: ProviderRepository,
     private val deviceActionController: DeviceActionController,
-    private val appPreferences: AppPreferences
+    private val appPreferences: AppPreferences,
+    private val hudSoundEffects: HudSoundEffects
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(VoiceUiState())
@@ -79,7 +81,7 @@ class VoiceViewModel(
                 it.copy(
                     hasActiveProvider = active != null,
                     activeProviderLabel = active?.let { p -> "${p.name} • ${p.modelId}" }
-                        ?: "No API key (Voice device commands still work)"
+                        ?: "Free AI Ready"
                 )
             }
         }
@@ -270,6 +272,7 @@ class VoiceViewModel(
         }
 
         _uiState.update { it.copy(coreState = AICoreState.LISTENING, errorMessage = null) }
+        hudSoundEffects.playWake()
         recognizer.startListening(intent)
     }
 
@@ -297,6 +300,7 @@ class VoiceViewModel(
             val command = DeviceCommandParser.parse(clean)
             if (command != null) {
                 val res = deviceActionController.executeCommand(command)
+                if (res.executed) hudSoundEffects.playComplete() else hudSoundEffects.playError()
                 _uiState.update {
                     it.copy(
                         assistantReply = res.message,
@@ -310,11 +314,10 @@ class VoiceViewModel(
                 return@launch
             }
 
-            // Fallback to active BYOK AI Provider
+            // Active BYOK or auto-seeded Free AI provider
             val active = providerRepository.getActiveProvider()
             if (active == null) {
-                val msg = "No AI API key configured yet. Open Providers to add an API key. " +
-                    "Meanwhile, voice commands like \"open YouTube\", \"send message hello\", or \"torch on\" work right now."
+                val msg = "No AI provider available. Open Providers to add an API key or Free AI."
                 _uiState.update {
                     it.copy(
                         assistantReply = msg,

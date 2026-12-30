@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Shared application-level preferences ViewModel managing theme, onboarding completion,
- * and preferred language across screens.
+ * preferred language, Free AI fallback, and HUD sound effects.
  */
 class AppSettingsViewModel(
     private val appPreferences: AppPreferences
@@ -38,6 +38,20 @@ class AppSettingsViewModel(
             initialValue = Constants.LANG_EN_US
         )
 
+    val autoFallbackFreeAi: StateFlow<Boolean> = appPreferences.autoFallbackFreeAi
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = true
+        )
+
+    val hudSfxEnabled: StateFlow<Boolean> = appPreferences.hudSfxEnabled
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = true
+        )
+
     fun completeOnboarding() {
         viewModelScope.launch {
             appPreferences.setOnboardingCompleted(true)
@@ -53,6 +67,18 @@ class AppSettingsViewModel(
     fun setPreferredLanguage(languageTag: String) {
         viewModelScope.launch {
             appPreferences.setPreferredLanguage(languageTag)
+        }
+    }
+
+    fun setAutoFallbackFreeAi(enabled: Boolean) {
+        viewModelScope.launch {
+            appPreferences.setAutoFallbackFreeAi(enabled)
+        }
+    }
+
+    fun setHudSfxEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            appPreferences.setHudSfxEnabled(enabled)
         }
     }
 }

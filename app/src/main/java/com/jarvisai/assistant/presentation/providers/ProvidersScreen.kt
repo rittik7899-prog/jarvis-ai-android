@@ -22,12 +22,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -96,6 +98,7 @@ fun ProvidersScreen(
             FloatingActionButton(
                 onClick = {
                     editingItem = null
+                    viewModel.clearFetchedModels()
                     showEditor = true
                 },
                 containerColor = ext.cyan,
@@ -111,8 +114,8 @@ fun ProvidersScreen(
                 .padding(innerPadding)
         ) {
             JarvisTopBar(
-                title = "AI Providers (BYOK)",
-                subtitle = "Keys encrypted via Android Keystore",
+                title = "AI Providers (Free + BYOK)",
+                subtitle = "Free AI included • Add your own API keys anytime",
                 onBack = onBack,
                 actions = {
                     IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) {
@@ -162,34 +165,68 @@ fun ProvidersScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (uiState.providers.isEmpty()) {
+                val hasFree = uiState.providers.any {
+                    ProviderType.fromNameOrDefault(it.entity.type) == ProviderType.FREE_AI
+                }
+                if (!hasFree) {
                     item {
                         JarvisCard(
                             modifier = Modifier.fillMaxWidth(),
-                            borderColor = ext.cyan.copy(alpha = 0.35f)
+                            borderColor = ext.green.copy(alpha = 0.45f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Key,
-                                contentDescription = null,
-                                tint = ext.cyan,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "Add Your First AI Provider",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Connect OpenAI, Google Gemini, Anthropic Claude, Groq, OpenRouter, DeepSeek, or a local Ollama server. API keys stay encrypted on your device.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Built-In Free AI", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Zero API key required",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(onClick = viewModel::addBuiltInFreeAi) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Restore Free AI")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    JarvisCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = ext.cyan.copy(alpha = 0.35f)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.Key, contentDescription = null, tint = ext.cyan)
+                                Column {
+                                    Text("Add Custom / BYOK API Key", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Groq, Gemini, OpenAI, Claude, OpenRouter, DeepSeek or Ollama",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Button(
                                 onClick = {
                                     editingItem = null
+                                    viewModel.clearFetchedModels()
                                     showEditor = true
                                 },
                                 colors = ButtonDefaults.buttonColors(
@@ -197,9 +234,9 @@ fun ProvidersScreen(
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 )
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Add Provider")
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Add Key")
                             }
                         }
                     }
@@ -207,6 +244,7 @@ fun ProvidersScreen(
 
                 items(uiState.providers, key = { it.entity.id }) { item ->
                     val p = item.entity
+                    val type = ProviderType.fromNameOrDefault(p.type)
                     val isTesting = uiState.testingProviderId == p.id
                     JarvisCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -242,10 +280,11 @@ fun ProvidersScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatusPill(
-                                label = if (item.hasApiKey) "KEY ENCRYPTED" else "NO KEY",
-                                dotColor = if (item.hasApiKey) ext.green else ext.warning
-                            )
+                            when {
+                                !type.requiresApiKey -> StatusPill(label = "FREE • NO KEY", dotColor = ext.green)
+                                item.hasApiKey -> StatusPill(label = "KEY ENCRYPTED", dotColor = ext.green)
+                                else -> StatusPill(label = "NO KEY", dotColor = ext.warning)
+                            }
                             if (p.supportsVision) {
                                 StatusPill(label = "VISION", dotColor = ext.cyan)
                             }
@@ -279,6 +318,7 @@ fun ProvidersScreen(
                             Spacer(modifier = Modifier.weight(1f))
                             IconButton(onClick = {
                                 editingItem = item
+                                viewModel.clearFetchedModels()
                                 showEditor = true
                             }) {
                                 Icon(Icons.Rounded.Edit, contentDescription = "Edit")
@@ -303,6 +343,12 @@ fun ProvidersScreen(
         ProviderEditorDialog(
             existing = editingItem?.entity,
             hasExistingKey = editingItem?.hasApiKey == true,
+            fetchedModels = uiState.fetchedModels,
+            isFetchingModels = uiState.isFetchingModels,
+            fetchModelsError = uiState.fetchModelsError,
+            onFetchModels = { type, baseUrl, key ->
+                viewModel.fetchModels(type, baseUrl, key, editingItem?.entity?.id)
+            },
             onDismiss = { showEditor = false },
             onSave = { name, type, baseUrl, modelId, apiKey, vision, makeDefault ->
                 viewModel.saveProvider(
@@ -325,6 +371,10 @@ fun ProvidersScreen(
 private fun ProviderEditorDialog(
     existing: ProviderConfigEntity?,
     hasExistingKey: Boolean,
+    fetchedModels: List<String>,
+    isFetchingModels: Boolean,
+    fetchModelsError: String?,
+    onFetchModels: (ProviderType, String, String?) -> Unit,
     onDismiss: () -> Unit,
     onSave: (
         name: String,
@@ -336,7 +386,11 @@ private fun ProviderEditorDialog(
         makeDefault: Boolean
     ) -> Unit
 ) {
-    val initialType = ProviderType.fromNameOrDefault(existing?.type)
+    val initialType = if (existing != null) {
+        ProviderType.fromNameOrDefault(existing.type)
+    } else {
+        ProviderType.GROQ
+    }
     var selectedType by remember { mutableStateOf(initialType) }
     var name by remember { mutableStateOf(existing?.name ?: initialType.displayName) }
     var baseUrl by remember { mutableStateOf(existing?.baseUrl ?: initialType.defaultBaseUrl) }
@@ -396,6 +450,31 @@ private fun ProviderEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (selectedType.requiresApiKey || selectedType == ProviderType.CUSTOM) {
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = {
+                            Text(
+                                if (hasExistingKey) "API Key (leave blank to keep current)"
+                                else if (selectedType.requiresApiKey) "API Key"
+                                else "API Key (optional for local)"
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "Toggle key visibility"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 OutlinedTextField(
                     value = modelId,
                     onValueChange = { modelId = it },
@@ -403,28 +482,62 @@ private fun ProviderEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = {
-                        Text(
-                            if (hasExistingKey) "API Key (leave blank to keep current)"
-                            else if (selectedType.requiresApiKey) "API Key"
-                            else "API Key (optional for local)"
-                        )
-                    },
-                    singleLine = true,
-                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showKey = !showKey }) {
-                            Icon(
-                                if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Toggle key visibility"
+
+                // Quick suggested & live fetched models
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (fetchedModels.isNotEmpty()) "Live Models (${fetchedModels.size})" else "Suggested Models",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    TextButton(
+                        onClick = {
+                            onFetchModels(
+                                selectedType,
+                                baseUrl,
+                                apiKey.takeIf { it.isNotBlank() }
+                            )
+                        },
+                        enabled = !isFetchingModels
+                    ) {
+                        if (isFetchingModels) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Fetch Models", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                if (fetchModelsError != null) {
+                    Text(
+                        text = fetchModelsError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                val modelChips = if (fetchedModels.isNotEmpty()) fetchedModels else selectedType.suggestedModels
+                if (modelChips.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        modelChips.take(25).forEach { id ->
+                            FilterChip(
+                                selected = modelId == id,
+                                onClick = { modelId = id },
+                                label = { Text(id, style = MaterialTheme.typography.labelSmall) }
                             )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

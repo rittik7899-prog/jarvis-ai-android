@@ -146,6 +146,13 @@ fun ToolsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     when (uiState.selectedTool) {
+                        AiToolKind.WEB -> {
+                            StatusPill(
+                                label = "FETCHES LIVE URL OR WEB SUMMARY",
+                                dotColor = ext.green
+                            )
+                        }
+
                         AiToolKind.PDF -> {
                             OutlinedButton(
                                 onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
@@ -272,6 +279,7 @@ fun ToolsScreen(
                         label = {
                             Text(
                                 when (uiState.selectedTool) {
+                                    AiToolKind.WEB -> "Paste https://... URL or topic to research"
                                     AiToolKind.PDF -> "Question or leave blank to summarize"
                                     AiToolKind.IMAGE -> "What should AI inspect in this image?"
                                     AiToolKind.TRANSLATE -> "Enter text to translate"

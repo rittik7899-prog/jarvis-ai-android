@@ -63,7 +63,41 @@ class ProviderRepository(
         }
     }
 
+    suspend fun ensureDefaultFreeProvider() {
+        if (providerDao.getAll().isNotEmpty()) return
+        val now = System.currentTimeMillis()
+        val freeProvider = ProviderConfigEntity(
+            id = "builtin_free_ai",
+            name = ProviderType.FREE_AI.displayName,
+            type = ProviderType.FREE_AI.name,
+            baseUrl = ProviderType.FREE_AI.defaultBaseUrl,
+            modelId = ProviderType.FREE_AI.defaultModel,
+            supportsVision = false,
+            isDefault = true,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+        providerDao.upsert(freeProvider)
+        appPreferences.setActiveProvider(freeProvider.name, freeProvider.modelId)
+    }
+
+    fun buildFreeFallbackProvider(): ProviderConfigEntity {
+        val now = System.currentTimeMillis()
+        return ProviderConfigEntity(
+            id = "builtin_free_ai_fallback",
+            name = ProviderType.FREE_AI.displayName,
+            type = ProviderType.FREE_AI.name,
+            baseUrl = ProviderType.FREE_AI.defaultBaseUrl,
+            modelId = ProviderType.FREE_AI.defaultModel,
+            supportsVision = false,
+            isDefault = false,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now
+        )
+    }
+
     suspend fun getActiveProvider(): Pair<ProviderConfigEntity, String?>? {
+        ensureDefaultFreeProvider()
         val provider = providerDao.getDefault() ?: providerDao.getAll().firstOrNull() ?: return null
         val key = secretsStore.getApiKey(provider.id)
         return provider to key
@@ -135,6 +169,17 @@ class ProviderRepository(
     suspend fun testConnection(provider: ProviderConfigEntity, overrideKey: String? = null): ResultWrapper<String> {
         val key = overrideKey?.takeIf { it.isNotBlank() } ?: secretsStore.getApiKey(provider.id)
         return aiClient.testConnection(provider, key)
+    }
+
+    suspend fun fetchAvailableModels(
+        type: ProviderType,
+        baseUrl: String,
+        overrideKey: String?,
+        existingProviderId: String?
+    ): ResultWrapper<List<String>> {
+        val key = overrideKey?.takeIf { it.isNotBlank() }
+            ?: existingProviderId?.let { secretsStore.getApiKey(it) }
+        return aiClient.fetchAvailableModels(type, baseUrl, key)
     }
 
     suspend fun exportNonSecretConfigJson(): String {

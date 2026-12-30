@@ -51,6 +51,8 @@ fun JarvisNavGraph(
     val onboardingCompleted by appSettingsViewModel.onboardingCompleted.collectAsStateWithLifecycle()
     val isDarkTheme by appSettingsViewModel.isDarkTheme.collectAsStateWithLifecycle()
     val preferredLanguage by appSettingsViewModel.preferredLanguage.collectAsStateWithLifecycle()
+    val autoFallbackFreeAi by appSettingsViewModel.autoFallbackFreeAi.collectAsStateWithLifecycle()
+    val hudSfxEnabled by appSettingsViewModel.hudSfxEnabled.collectAsStateWithLifecycle()
 
     NavHost(
         navController = navController,
@@ -106,14 +108,20 @@ fun JarvisNavGraph(
         composable(Screen.Dashboard.route) {
             val dashboardViewModel: DashboardViewModel = koinViewModel()
             val uiState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
+            val torchEnabled by dashboardViewModel.torchEnabled.collectAsStateWithLifecycle()
 
             DashboardScreen(
                 uiState = uiState,
+                torchEnabled = torchEnabled,
+                onToggleTorch = dashboardViewModel::toggleTorch,
                 onCycleCoreState = dashboardViewModel::cycleCorePreviewState,
                 onSelectCoreState = dashboardViewModel::selectCorePreviewState,
                 onResetCoreState = dashboardViewModel::resetCoreStateToLive,
                 onOpenChat = { navController.navigate(Screen.Chat.createRoute()) },
-                onOpenRecentChat = { id -> navController.navigate(Screen.Chat.createRoute(id)) },
+                onSendQuickPrompt = { prompt ->
+                    navController.navigate(Screen.Chat.createRoute(initialPrompt = prompt))
+                },
+                onOpenRecentChat = { id -> navController.navigate(Screen.Chat.createRoute(conversationId = id)) },
                 onOpenVoice = { navController.navigate(Screen.Voice.route) },
                 onOpenTools = { navController.navigate(Screen.Tools.route) },
                 onOpenProviders = { navController.navigate(Screen.Providers.route) },
@@ -142,14 +150,21 @@ fun JarvisNavGraph(
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
+                },
+                navArgument("initialPrompt") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
                 }
             )
         ) { backStackEntry ->
             val chatViewModel: ChatViewModel = koinViewModel()
             val convId = backStackEntry.arguments?.getString("conversationId")
+            val initialPrompt = backStackEntry.arguments?.getString("initialPrompt")
             ChatScreen(
                 viewModel = chatViewModel,
                 conversationId = convId,
+                initialPrompt = initialPrompt,
                 onBack = { navController.popBackStack() },
                 onOpenProviders = { navController.navigate(Screen.Providers.route) },
                 onOpenHistory = { navController.navigate(Screen.History.route) },
@@ -163,7 +178,7 @@ fun JarvisNavGraph(
             HistoryScreen(
                 viewModel = historyViewModel,
                 onOpenConversation = { id ->
-                    navController.navigate(Screen.Chat.createRoute(id)) {
+                    navController.navigate(Screen.Chat.createRoute(conversationId = id)) {
                         popUpTo(Screen.Dashboard.route)
                     }
                 },
@@ -233,9 +248,15 @@ fun JarvisNavGraph(
             SettingsScreen(
                 isDarkTheme = isDarkTheme,
                 preferredLanguageTag = preferredLanguage,
+                autoFallbackFreeAi = autoFallbackFreeAi,
+                hudSfxEnabled = hudSfxEnabled,
                 onToggleDarkTheme = appSettingsViewModel::setDarkTheme,
                 onSelectLanguage = appSettingsViewModel::setPreferredLanguage,
+                onToggleAutoFallbackFreeAi = appSettingsViewModel::setAutoFallbackFreeAi,
+                onToggleHudSfx = appSettingsViewModel::setHudSfxEnabled,
                 onOpenProviders = { navController.navigate(Screen.Providers.route) },
+                onOpenMemory = { navController.navigate(Screen.Memory.route) },
+                onOpenNotifications = { navController.navigate(Screen.Notifications.route) },
                 onOpenPrivacyPolicy = { navController.navigate(Screen.PrivacyPolicy.route) },
                 onOpenAbout = { navController.navigate(Screen.About.route) },
                 onBack = { navController.popBackStack() }

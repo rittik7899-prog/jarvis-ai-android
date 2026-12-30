@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -29,10 +30,13 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Psychology
@@ -47,11 +51,16 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,10 +83,13 @@ import com.jarvisai.assistant.presentation.theme.JarvisTheme
 @Composable
 fun DashboardScreen(
     uiState: DashboardUiState,
+    torchEnabled: Boolean,
+    onToggleTorch: () -> Unit,
     onCycleCoreState: () -> Unit,
     onSelectCoreState: (AICoreState) -> Unit,
     onResetCoreState: () -> Unit,
     onOpenChat: () -> Unit,
+    onSendQuickPrompt: (String) -> Unit,
     onOpenRecentChat: (String) -> Unit,
     onOpenVoice: () -> Unit,
     onOpenTools: () -> Unit,
@@ -92,6 +104,7 @@ fun DashboardScreen(
 ) {
     val ext = JarvisTheme.extendedColors
     val isOnline = uiState.deviceStatus.isOnline
+    var quickPrompt by remember { mutableStateOf("") }
     val statusColor = when (uiState.coreState) {
         AICoreState.IDLE -> ext.cyan
         AICoreState.LISTENING -> ext.green
@@ -285,7 +298,53 @@ fun DashboardScreen(
                 }
             }
 
-            // 3. Active Provider / Model Status Card
+            // 3. Instant Command / AI Bar
+            item {
+                JarvisCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = ext.cyan.copy(alpha = 0.35f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(onClick = onOpenVoice) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Voice command",
+                                tint = ext.green
+                            )
+                        }
+                        OutlinedTextField(
+                            value = quickPrompt,
+                            onValueChange = { quickPrompt = it },
+                            placeholder = { Text("Ask AI, open app, weather...") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                        IconButton(
+                            onClick = {
+                                val text = quickPrompt.trim()
+                                if (text.isNotEmpty()) {
+                                    quickPrompt = ""
+                                    onSendQuickPrompt(text)
+                                }
+                            },
+                            enabled = quickPrompt.isNotBlank()
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Send",
+                                tint = if (quickPrompt.isNotBlank()) ext.cyan else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Active Provider / Model Status Card
             item {
                 val hasProvider = !uiState.activeProviderName.isNullOrBlank()
                 JarvisCard(
@@ -407,7 +466,7 @@ fun DashboardScreen(
                         )
                         QuickActionCard(
                             title = "AI Tools",
-                            subtitle = "6 Assistants",
+                            subtitle = "7 Assistants",
                             icon = Icons.Rounded.AutoAwesome,
                             accent = ext.cyan,
                             onClick = onOpenTools,
@@ -427,6 +486,11 @@ fun DashboardScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        QuickCommandChip(
+                            icon = if (torchEnabled) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
+                            label = if (torchEnabled) "Torch: ON" else "Torch: OFF",
+                            onClick = onToggleTorch
+                        )
                         QuickCommandChip(
                             icon = Icons.Rounded.Translate,
                             label = "Translate EN/BN/HI",

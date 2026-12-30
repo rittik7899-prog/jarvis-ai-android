@@ -2,27 +2,34 @@ package com.jarvisai.assistant.data.device
 
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
 import com.jarvisai.assistant.data.local.db.dao.AutomationDao
 import com.jarvisai.assistant.data.local.db.dao.MemoryDao
 import com.jarvisai.assistant.data.local.db.entity.MemoryEntryEntity
 import com.jarvisai.assistant.data.local.db.entity.ReminderEntity
+import com.jarvisai.assistant.data.remote.WebToolsClient
 import com.jarvisai.assistant.domain.action.DeviceCommand
 import com.jarvisai.assistant.domain.action.MessagePlatform
 import com.jarvisai.assistant.domain.action.SystemSettingTarget
 import com.jarvisai.assistant.domain.action.VolumeAction
+import com.jarvisai.assistant.util.ResultWrapper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 data class LaunchableApp(
@@ -54,7 +61,8 @@ class DeviceActionController(
     private val context: Context,
     private val automationDao: AutomationDao,
     private val reminderScheduler: ReminderScheduler,
-    private val memoryDao: MemoryDao
+    private val memoryDao: MemoryDao,
+    private val webToolsClient: WebToolsClient
 ) {
 
     private val _torchEnabled = MutableStateFlow(false)
@@ -90,6 +98,7 @@ class DeviceActionController(
         return when (command) {
             is DeviceCommand.OpenApp -> openAppByQuery(command.appQuery)
             is DeviceCommand.SendMessage -> openMessageComposer(command)
+            is DeviceCommand.SendEmail -> openEmailComposer(command)
             is DeviceCommand.DialNumber -> openDialer(command.target)
             is DeviceCommand.SetTorch -> {
                 val ok = setTorch(command.enabled)
@@ -106,6 +115,12 @@ class DeviceActionController(
             is DeviceCommand.OpenSystemSetting -> openSystemSetting(command.target)
             is DeviceCommand.SetReminder -> createQuickReminder(command.delayMinutes, command.title)
             is DeviceCommand.SaveMemory -> saveQuickMemory(command.fact)
+            is DeviceCommand.SearchYouTube -> searchYouTube(command.query)
+            is DeviceCommand.SearchWeb -> searchWebInBrowser(command.query)
+            is DeviceCommand.OpenMap -> openMapForPlace(command.place)
+            is DeviceCommand.CheckWeather -> fetchLiveWeather(command.city)
+            DeviceCommand.CheckBatteryStatus -> readBatteryTelemetry()
+            DeviceCommand.CheckTimeDate -> readCurrentTimeDate()
         }
     }
 
@@ -383,5 +398,95 @@ class DeviceActionController(
             )
         )
         return CommandExecutionResult(true, "Saved to AI Memory: \"$fact\".")
+    }
+
+    private fun openEmailComposer(cmd: DeviceCommand.SendEmail): CommandExecutionResult {
+        val recipient = cmd.recipient.orEmpty()
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$recipient")).apply {
+            putExtra(Intent.EXTRA_TEXT, cmd.body)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (runCatching { context.startActivity(intent) }.isSuccess) {
+            CommandExecutionResult(true, "Opening email composer.")
+        } else {
+            CommandExecutionResult(false, "No email app found on this device.")
+        }
+    }
+
+    private fun searchYouTube(query: String): CommandExecutionResult {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.youtube.com/results?search_query=$encoded")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (runCatching { context.startActivity(intent) }.isSuccess) {
+            CommandExecutionResult(true, "Searching YouTube for \"$query\".")
+        } else {
+            CommandExecutionResult(false, "Could not open YouTube search.")
+        }
+    }
+
+    private fun searchWebInBrowser(query: String): CommandExecutionResult {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.google.com/search?q=$encoded")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (runCatching { context.startActivity(intent) }.isSuccess) {
+            CommandExecutionResult(true, "Searching the web for \"$query\".")
+        } else {
+            CommandExecutionResult(false, "No browser found to open web search.")
+        }
+    }
+
+    private fun openMapForPlace(place: String): CommandExecutionResult {
+        val encoded = URLEncoder.encode(place, "UTF-8")
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (runCatching { context.startActivity(intent) }.isSuccess) {
+            CommandExecutionResult(true, "Opening Maps for \"$place\".")
+        } else {
+            CommandExecutionResult(false, "No maps app installed on this device.")
+        }
+    }
+
+    private suspend fun fetchLiveWeather(city: String): CommandExecutionResult {
+        return when (val res = webToolsClient.fetchWeather(city)) {
+            is ResultWrapper.Success -> CommandExecutionResult(true, res.data)
+            is ResultWrapper.Error -> CommandExecutionResult(false, res.message)
+            ResultWrapper.Loading -> CommandExecutionResult(false, "Loading weather...")
+        }
+    }
+
+    private fun readBatteryTelemetry(): CommandExecutionResult {
+        val intent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val percent = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt() else -1
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        return if (percent >= 0) {
+            CommandExecutionResult(
+                true,
+                "Battery level is $percent% (${if (charging) "charging" else "not charging"})."
+            )
+        } else {
+            CommandExecutionResult(false, "Battery telemetry unavailable.")
+        }
+    }
+
+    private fun readCurrentTimeDate(): CommandExecutionResult {
+        val now = Date()
+        val timeFmt = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now)
+        val dateFmt = SimpleDateFormat("EEEE, MMM d, yyyy", Locale.getDefault()).format(now)
+        return CommandExecutionResult(true, "It is currently $timeFmt on $dateFmt.")
     }
 }

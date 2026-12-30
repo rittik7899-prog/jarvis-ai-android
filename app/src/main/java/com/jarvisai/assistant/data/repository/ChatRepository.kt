@@ -1,26 +1,36 @@
 package com.jarvisai.assistant.data.repository
 
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import com.jarvisai.assistant.data.local.datastore.AppPreferences
 import com.jarvisai.assistant.data.local.db.dao.ConversationDao
 import com.jarvisai.assistant.data.local.db.dao.MemoryDao
 import com.jarvisai.assistant.data.local.db.entity.ChatMessageEntity
 import com.jarvisai.assistant.data.local.db.entity.ConversationEntity
-import com.jarvisai.assistant.data.local.datastore.AppPreferences
 import com.jarvisai.assistant.data.remote.AiChatTurn
 import com.jarvisai.assistant.data.remote.AiClient
 import com.jarvisai.assistant.data.remote.AiGenerationConfig
 import com.jarvisai.assistant.data.remote.AiStreamEvent
+import com.jarvisai.assistant.data.remote.WebToolsClient
+import com.jarvisai.assistant.domain.model.ProviderType
+import com.jarvisai.assistant.util.Constants
+import com.jarvisai.assistant.util.ResultWrapper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import java.io.File
 import java.util.UUID
 
 class ChatRepository(
+    private val context: Context,
     private val conversationDao: ConversationDao,
     private val providerRepository: ProviderRepository,
     private val personalityRepository: PersonalityRepository,
     private val memoryDao: MemoryDao,
     private val appPreferences: AppPreferences,
-    private val aiClient: AiClient
+    private val aiClient: AiClient,
+    private val webToolsClient: WebToolsClient
 ) {
 
     fun observeAllConversations(): Flow<List<ConversationEntity>> =
@@ -47,7 +57,7 @@ class ChatRepository(
             id = UUID.randomUUID().toString(),
             title = initialTitle.take(60),
             lastMessagePreview = "",
-            providerLabel = activeProvider?.let { "${it.name} • ${it.modelId}" } ?: "Local / Device",
+            providerLabel = activeProvider?.let { "${it.name} • ${it.modelId}" } ?: "Free AI",
             personalityId = activeProfile.id,
             isPinned = false,
             createdAtEpochMs = now,
@@ -114,19 +124,43 @@ class ChatRepository(
         conversationDao.deleteConversation(id)
     }
 
+    suspend fun shareConversationIntent(conversationId: String): Intent? {
+        val conv = conversationDao.getConversationById(conversationId) ?: return null
+        val msgs = conversationDao.getMessages(conversationId)
+        val markdown = buildString {
+            append("# ").append(conv.title).append("\n\n")
+            msgs.forEach { m ->
+                val who = if (m.role == "user") "You" else "JARVIS (${m.providerLabel ?: "AI"})"
+                append("### ").append(who).append("\n")
+                append(m.content).append("\n\n")
+            }
+        }
+        val dir = File(context.cacheDir, Constants.EXPORTS_SUBDIR).apply { mkdirs() }
+        val file = File(dir, "jarvis-chat-${conversationId.take(8)}.md")
+        file.writeText(markdown)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "text/markdown"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, conv.title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     /**
-     * Builds the system prompt (active Personality + preferred language + opt-in Memory)
-     * and streams the response from the active BYOK provider.
+     * Streams AI response using the active provider (auto-seeded Free AI if none exists),
+     * optionally enriching with live web search context and falling back to Free AI if enabled.
      */
     fun streamAssistantReply(
         conversationId: String,
         imageBase64: String? = null,
         imageMimeType: String? = null,
-        systemPromptOverride: String? = null
+        systemPromptOverride: String? = null,
+        useWebSearch: Boolean = false
     ): Flow<AiStreamEvent> = flow {
         val active = providerRepository.getActiveProvider()
         if (active == null) {
-            emit(AiStreamEvent.Error("No AI provider configured yet. Open Providers to add an API key or custom endpoint."))
+            emit(AiStreamEvent.Error("No AI provider available."))
             return@flow
         }
 
@@ -140,6 +174,17 @@ class ChatRepository(
             return@flow
         }
 
+        var webContext: String? = null
+        if (useWebSearch) {
+            val latestUserText = history.lastOrNull { it.role == "user" }?.content.orEmpty()
+            if (latestUserText.isNotBlank()) {
+                val searchRes = webToolsClient.searchWeb(latestUserText.take(180))
+                if (searchRes is ResultWrapper.Success) {
+                    webContext = searchRes.data
+                }
+            }
+        }
+
         val turns = history.mapIndexed { idx, msg ->
             val attachImage = idx == history.lastIndex && msg.role == "user" && !imageBase64.isNullOrBlank()
             AiChatTurn(
@@ -150,15 +195,9 @@ class ChatRepository(
             )
         }
 
-        val systemPrompt = buildEffectiveSystemPrompt(systemPromptOverride)
-        aiClient.streamChat(
-            provider = provider,
-            apiKey = apiKey,
-            turns = turns,
-            config = AiGenerationConfig(systemPrompt = systemPrompt)
-        ).collect { event ->
-            emit(event)
-        }
+        val systemPrompt = buildEffectiveSystemPrompt(systemPromptOverride, webContext)
+        streamWithFallback(provider, apiKey, turns, AiGenerationConfig(systemPrompt = systemPrompt))
+            .collect { emit(it) }
     }
 
     fun streamSinglePrompt(
@@ -169,7 +208,7 @@ class ChatRepository(
     ): Flow<AiStreamEvent> = flow {
         val active = providerRepository.getActiveProvider()
         if (active == null) {
-            emit(AiStreamEvent.Error("No AI provider configured yet. Open Providers to add an API key."))
+            emit(AiStreamEvent.Error("No AI provider available."))
             return@flow
         }
         val (provider, apiKey) = active
@@ -181,17 +220,72 @@ class ChatRepository(
                 imageMimeType = imageMimeType
             )
         )
-        aiClient.streamChat(
-            provider = provider,
-            apiKey = apiKey,
-            turns = turns,
-            config = AiGenerationConfig(systemPrompt = systemPrompt)
-        ).collect { event ->
-            emit(event)
+        streamWithFallback(provider, apiKey, turns, AiGenerationConfig(systemPrompt = systemPrompt))
+            .collect { emit(it) }
+    }
+
+    private fun streamWithFallback(
+        provider: com.jarvisai.assistant.data.local.db.entity.ProviderConfigEntity,
+        apiKey: String?,
+        turns: List<AiChatTurn>,
+        config: AiGenerationConfig
+    ): Flow<AiStreamEvent> = flow {
+        var emittedAnyDelta = false
+        var primaryError: AiStreamEvent.Error? = null
+
+        aiClient.streamChat(provider, apiKey, turns, config).collect { event ->
+            when (event) {
+                is AiStreamEvent.Delta -> {
+                    emittedAnyDelta = true
+                    emit(event)
+                }
+                is AiStreamEvent.Completed -> emit(event)
+                is AiStreamEvent.Error -> {
+                    val isPrimaryKeyed = ProviderType.fromNameOrDefault(provider.type) != ProviderType.FREE_AI
+                    val allowFallback = isPrimaryKeyed &&
+                        !emittedAnyDelta &&
+                        turns.none { !it.imageBase64.isNullOrBlank() } &&
+                        appPreferences.autoFallbackFreeAi.first()
+
+                    if (allowFallback) {
+                        primaryError = event
+                    } else {
+                        emit(event)
+                    }
+                }
+            }
+        }
+
+        val fallbackTrigger = primaryError
+        if (fallbackTrigger != null) {
+            val notice = "[${provider.name} failed (${fallbackTrigger.message}) — Switched to Free AI]\n\n"
+            emit(AiStreamEvent.Delta(notice))
+            val fallbackProvider = providerRepository.buildFreeFallbackProvider()
+            val assembled = StringBuilder(notice)
+            var fallbackErrored = false
+            aiClient.streamChat(fallbackProvider, null, turns, config).collect { fbEvent ->
+                when (fbEvent) {
+                    is AiStreamEvent.Delta -> {
+                        assembled.append(fbEvent.text)
+                        emit(fbEvent)
+                    }
+                    is AiStreamEvent.Completed -> emit(AiStreamEvent.Completed(assembled.toString()))
+                    is AiStreamEvent.Error -> {
+                        fallbackErrored = true
+                        emit(AiStreamEvent.Error("${fallbackTrigger.message} | Free AI fallback: ${fbEvent.message}"))
+                    }
+                }
+            }
+            if (!fallbackErrored && assembled.length == notice.length) {
+                emit(AiStreamEvent.Error(fallbackTrigger.message))
+            }
         }
     }
 
-    private suspend fun buildEffectiveSystemPrompt(overridePrompt: String?): String {
+    private suspend fun buildEffectiveSystemPrompt(
+        overridePrompt: String?,
+        webSearchContext: String?
+    ): String {
         val profile = personalityRepository.getActiveProfile()
         val preferredLang = appPreferences.preferredLanguage.first()
         val memoryEnabled = appPreferences.memoryEnabled.first()
@@ -206,6 +300,10 @@ class ChatRepository(
                 memories.forEach { m ->
                     append("\n- [").append(m.category).append("] ").append(m.keyLabel).append(": ").append(m.content)
                 }
+            }
+            if (!webSearchContext.isNullOrBlank()) {
+                append("\n\nLive Web Context (use this to answer accurately if relevant):\n")
+                append(webSearchContext)
             }
         }
     }

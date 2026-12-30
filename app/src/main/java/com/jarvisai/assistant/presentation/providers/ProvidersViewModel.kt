@@ -17,6 +17,9 @@ import kotlinx.coroutines.launch
 data class ProvidersUiState(
     val providers: List<ProviderUiItem> = emptyList(),
     val testingProviderId: String? = null,
+    val fetchedModels: List<String> = emptyList(),
+    val isFetchingModels: Boolean = false,
+    val fetchModelsError: String? = null,
     val statusMessage: String? = null,
     val isErrorStatus: Boolean = false
 )
@@ -30,9 +33,33 @@ class ProvidersViewModel(
 
     init {
         viewModelScope.launch {
+            providerRepository.ensureDefaultFreeProvider()
             providerRepository.observeProviders().collect {
                 val items = providerRepository.getAllWithKeyStatus()
                 _uiState.update { state -> state.copy(providers = items) }
+            }
+        }
+    }
+
+    fun addBuiltInFreeAi() {
+        viewModelScope.launch {
+            providerRepository.saveProvider(
+                existingId = "builtin_free_ai",
+                name = ProviderType.FREE_AI.displayName,
+                type = ProviderType.FREE_AI,
+                baseUrl = ProviderType.FREE_AI.defaultBaseUrl,
+                modelId = ProviderType.FREE_AI.defaultModel,
+                apiKey = null,
+                supportsVision = false,
+                makeDefault = true
+            )
+            val items = providerRepository.getAllWithKeyStatus()
+            _uiState.update {
+                it.copy(
+                    providers = items,
+                    statusMessage = "Free AI (No Key) activated.",
+                    isErrorStatus = false
+                )
             }
         }
     }
@@ -62,11 +89,59 @@ class ProvidersViewModel(
             _uiState.update {
                 it.copy(
                     providers = items,
-                    statusMessage = "Provider saved securely with Keystore AES-256-GCM.",
+                    statusMessage = if (type == ProviderType.FREE_AI) {
+                        "Free AI provider saved."
+                    } else {
+                        "Provider saved securely with Keystore AES-256-GCM."
+                    },
                     isErrorStatus = false
                 )
             }
         }
+    }
+
+    fun fetchModels(
+        type: ProviderType,
+        baseUrl: String,
+        overrideKey: String?,
+        existingProviderId: String?
+    ) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isFetchingModels = true, fetchModelsError = null, fetchedModels = emptyList())
+            }
+            when (
+                val res = providerRepository.fetchAvailableModels(
+                    type = type,
+                    baseUrl = baseUrl,
+                    overrideKey = overrideKey,
+                    existingProviderId = existingProviderId
+                )
+            ) {
+                is ResultWrapper.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isFetchingModels = false,
+                            fetchedModels = res.data,
+                            fetchModelsError = null
+                        )
+                    }
+                }
+                is ResultWrapper.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isFetchingModels = false,
+                            fetchModelsError = res.message
+                        )
+                    }
+                }
+                ResultWrapper.Loading -> Unit
+            }
+        }
+    }
+
+    fun clearFetchedModels() {
+        _uiState.update { it.copy(fetchedModels = emptyList(), fetchModelsError = null, isFetchingModels = false) }
     }
 
     fun setDefault(provider: ProviderConfigEntity) {

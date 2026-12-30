@@ -2,8 +2,10 @@ package com.jarvisai.assistant.presentation.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jarvisai.assistant.data.device.DeviceActionController
 import com.jarvisai.assistant.data.local.datastore.AppPreferences
 import com.jarvisai.assistant.data.local.db.dao.ConversationDao
+import com.jarvisai.assistant.data.repository.ProviderRepository
 import com.jarvisai.assistant.domain.model.AICoreState
 import com.jarvisai.assistant.domain.model.RecentChatSummary
 import com.jarvisai.assistant.util.DeviceStatusProvider
@@ -13,11 +15,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 class DashboardViewModel(
     deviceStatusProvider: DeviceStatusProvider,
     appPreferences: AppPreferences,
-    conversationDao: ConversationDao
+    conversationDao: ConversationDao,
+    private val providerRepository: ProviderRepository,
+    private val deviceActionController: DeviceActionController
 ) : ViewModel() {
 
     private data class CorePreviewState(
@@ -26,6 +31,14 @@ class DashboardViewModel(
     )
 
     private val corePreview = MutableStateFlow(CorePreviewState())
+
+    val torchEnabled: StateFlow<Boolean> = deviceActionController.torchEnabled
+
+    init {
+        viewModelScope.launch {
+            providerRepository.ensureDefaultFreeProvider()
+        }
+    }
 
     val uiState: StateFlow<DashboardUiState> = combine(
         deviceStatusProvider.observeDeviceStatus(),
@@ -73,6 +86,10 @@ class DashboardViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = DashboardUiState()
     )
+
+    fun toggleTorch() {
+        deviceActionController.setTorch(!torchEnabled.value)
+    }
 
     fun cycleCorePreviewState() {
         val currentLiveState = uiState.value.coreState

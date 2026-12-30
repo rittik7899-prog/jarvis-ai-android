@@ -31,6 +31,8 @@ class AppPreferences(private val context: Context) {
         val ACTIVE_PROVIDER_NAME = stringPreferencesKey("active_provider_name")
         val ACTIVE_MODEL_ID = stringPreferencesKey("active_model_id")
         val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
+        val AUTO_FALLBACK_FREE_AI = booleanPreferencesKey("auto_fallback_free_ai")
+        val HUD_SFX_ENABLED = booleanPreferencesKey("hud_sfx_enabled")
     }
 
     private val safeData: Flow<Preferences> = context.appPreferencesDataStore.data
@@ -64,6 +66,14 @@ class AppPreferences(private val context: Context) {
 
     val memoryEnabled: Flow<Boolean> = safeData.map { prefs ->
         prefs[Keys.MEMORY_ENABLED] ?: true
+    }
+
+    val autoFallbackFreeAi: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.AUTO_FALLBACK_FREE_AI] ?: true
+    }
+
+    val hudSfxEnabled: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.HUD_SFX_ENABLED] ?: true
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
@@ -102,6 +112,18 @@ class AppPreferences(private val context: Context) {
     suspend fun setMemoryEnabled(enabled: Boolean) {
         context.appPreferencesDataStore.edit { prefs ->
             prefs[Keys.MEMORY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAutoFallbackFreeAi(enabled: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[Keys.AUTO_FALLBACK_FREE_AI] = enabled
+        }
+    }
+
+    suspend fun setHudSfxEnabled(enabled: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[Keys.HUD_SFX_ENABLED] = enabled
         }
     }
 }

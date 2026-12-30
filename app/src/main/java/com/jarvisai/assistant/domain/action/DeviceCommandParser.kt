@@ -27,17 +27,28 @@ sealed interface DeviceCommand {
         val recipient: String?,
         val body: String
     ) : DeviceCommand
+    data class SendEmail(
+        val recipient: String?,
+        val body: String
+    ) : DeviceCommand
     data class DialNumber(val target: String) : DeviceCommand
     data class SetTorch(val enabled: Boolean) : DeviceCommand
     data class AdjustVolume(val action: VolumeAction) : DeviceCommand
     data class OpenSystemSetting(val target: SystemSettingTarget) : DeviceCommand
     data class SetReminder(val delayMinutes: Long, val title: String) : DeviceCommand
     data class SaveMemory(val fact: String) : DeviceCommand
+    data class SearchYouTube(val query: String) : DeviceCommand
+    data class SearchWeb(val query: String) : DeviceCommand
+    data class OpenMap(val place: String) : DeviceCommand
+    data class CheckWeather(val city: String) : DeviceCommand
+    data object CheckBatteryStatus : DeviceCommand
+    data object CheckTimeDate : DeviceCommand
 }
 
 /**
- * Pure Kotlin natural-language intent parser for local Android device commands
- * across English, Banglish, Bengali, and Hindi phrasing.
+ * Pure Kotlin natural-language intent parser for local Android device commands,
+ * web searches, weather, maps, messaging, and telemetry across English, Banglish,
+ * Bengali, and Hindi phrasing.
  */
 object DeviceCommandParser {
 
@@ -66,9 +77,15 @@ object DeviceCommandParser {
 
         parseTorch(lower)?.let { return it }
         parseVolume(lower)?.let { return it }
+        parseBatteryOrTime(lower)?.let { return it }
+        parseWeather(text, lower)?.let { return it }
+        parseYouTubeSearch(text, lower)?.let { return it }
+        parseWebSearch(text, lower)?.let { return it }
+        parseMapNavigation(text, lower)?.let { return it }
         parseSystemSetting(lower)?.let { return it }
         parseReminder(text, lower)?.let { return it }
         parseSaveMemory(text, lower)?.let { return it }
+        parseSendEmail(text, lower)?.let { return it }
         parseSendMessage(text, lower)?.let { return it }
         parseDial(text, lower)?.let { return it }
         parseOpenApp(text, lower)?.let { return it }
@@ -109,6 +126,72 @@ object DeviceCommandParser {
                 DeviceCommand.AdjustVolume(VolumeAction.DOWN)
             else -> null
         }
+    }
+
+    private fun parseBatteryOrTime(lower: String): DeviceCommand? {
+        if ((lower.contains("battery") || lower.contains("ব্যাটারি")) &&
+            (lower.contains("status") || lower.contains("level") || lower.contains("percent") ||
+                lower.contains("koto") || lower.contains("check") || lower.contains("কত"))
+        ) {
+            return DeviceCommand.CheckBatteryStatus
+        }
+        if (lower == "time" || lower == "date" ||
+            lower.contains("what time is it") || lower.contains("what's the time") ||
+            lower.contains("current time") || lower.contains("time koto") ||
+            lower.contains("ajker date") || lower.contains("কটা বাজে") || lower.contains("সময় কত")
+        ) {
+            return DeviceCommand.CheckTimeDate
+        }
+        return null
+    }
+
+    private fun parseWeather(original: String, lower: String): DeviceCommand? {
+        if (!lower.contains("weather") && !lower.contains("আবহাওয়া")) return null
+        val match = Regex("""(?i)(?:weather|আবহাওয়া)\s+(?:in|of|at|for|kemon)?\s*(.+)$""").find(original)
+        val city = match?.groupValues?.get(1)?.trim().orEmpty()
+            .replace(Regex("""(?i)\b(today|now|ajker|kemon)\b"""), "")
+            .trim()
+            .ifEmpty { "Kolkata" }
+        return DeviceCommand.CheckWeather(city)
+    }
+
+    private fun parseYouTubeSearch(original: String, lower: String): DeviceCommand? {
+        val en = Regex("""(?i)^(?:search\s+youtube\s+(?:for\s+)?|play\s+(.+?)\s+on\s+youtube)$""").find(original)
+        if (en != null) {
+            val q = (en.groupValues[1].ifBlank { original.substringAfter("youtube", "").replace(Regex("""(?i)^\s*for\s+"""), "") }).trim()
+            if (q.isNotBlank()) return DeviceCommand.SearchYouTube(q)
+        }
+        if (lower.startsWith("search youtube ")) {
+            val q = original.substring("search youtube ".length).replace(Regex("""(?i)^for\s+"""), "").trim()
+            if (q.isNotBlank()) return DeviceCommand.SearchYouTube(q)
+        }
+        val bn = Regex("""(?i)^youtube\s+e\s+(.+?)\s+(?:search\s+koro|chalao|play\s+koro)$""").find(original)
+        if (bn != null) {
+            val q = bn.groupValues[1].trim()
+            if (q.isNotBlank()) return DeviceCommand.SearchYouTube(q)
+        }
+        return null
+    }
+
+    private fun parseWebSearch(original: String, lower: String): DeviceCommand? {
+        val en = Regex("""(?i)^(?:search\s+(?:google|the\s+web|web)\s+(?:for\s+)?|google\s+search\s+)(.+)$""").find(original)
+        if (en != null) {
+            val q = en.groupValues[1].trim()
+            if (q.isNotBlank()) return DeviceCommand.SearchWeb(q)
+        }
+        if (lower.startsWith("google ") && original.length > 7) {
+            return DeviceCommand.SearchWeb(original.substring(7).trim())
+        }
+        return null
+    }
+
+    private fun parseMapNavigation(original: String, lower: String): DeviceCommand? {
+        val match = Regex("""(?i)^(?:navigate\s+to|directions\s+to|open\s+map\s+(?:of|for)|map\s+of)\s+(.+)$""").find(original)
+        if (match != null) {
+            val place = match.groupValues[1].trim()
+            if (place.isNotBlank()) return DeviceCommand.OpenMap(place)
+        }
+        return null
     }
 
     private fun parseSystemSetting(lower: String): DeviceCommand? {
@@ -165,6 +248,18 @@ object DeviceCommandParser {
         return DeviceCommand.SaveMemory(fact)
     }
 
+    private fun parseSendEmail(original: String, lower: String): DeviceCommand? {
+        if (!lower.startsWith("send email") && !lower.startsWith("email ")) return null
+        val emailRegex = Regex("""([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})""")
+        val email = emailRegex.find(original)?.groupValues?.get(1)
+        val body = original
+            .replace(Regex("""(?i)^(?:send\s+)?email\s+(?:to\s+)?"""), "")
+            .let { if (email != null) it.replace(email, "") else it }
+            .replace(Regex("""(?i)^(?:saying|body|:)\s*"""), "")
+            .trim()
+        return DeviceCommand.SendEmail(recipient = email, body = body)
+    }
+
     private fun parseSendMessage(original: String, lower: String): DeviceCommand? {
         val isWhatsapp = lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") || lower.contains("হোয়াটসঅ্যাপ")
         val isMessageIntent = lower.contains("send message") || lower.contains("send a message") ||
@@ -180,7 +275,6 @@ object DeviceCommandParser {
 
         val platform = if (isWhatsapp) MessagePlatform.WHATSAPP else MessagePlatform.SMS_OR_DEFAULT
 
-        // Pattern 1: "send [whatsapp] message to <recipient> saying/that/: <body>"
         val toSayingRegex = Regex(
             """(?i)(?:send\s+(?:a\s+)?(?:whatsapp\s+)?(?:message|sms|text)\s+to|whatsapp\s+to|message\s+to|sms\s+to|whatsapp)\s+([+\d\w\s]{2,30}?)\s+(?:saying|that|:|-)\s+(.+)$"""
         )
@@ -192,7 +286,6 @@ object DeviceCommandParser {
             }
         }
 
-        // Pattern 2: Banglish "<recipient> ke [whatsapp] message/sms koro/pathao <body>"
         val banglishToRegex = Regex(
             """(?i)^([+\d\w\s]{2,30}?)\s+ke\s+(?:whatsapp\s+)?(?:message|sms)\s+(?:koro|pathao|dao)\s+(.+)$"""
         )
@@ -204,7 +297,6 @@ object DeviceCommandParser {
             )
         }
 
-        // Pattern 3: Phone number + message ("sms 9876543210 hello" or "message 9876543210 hi")
         val phoneMsgRegex = Regex(
             """(?i)(?:send\s+(?:whatsapp\s+)?(?:message|sms)\s+(?:to\s+)?|whatsapp\s+|message\s+|sms\s+)(\+?\d[\d\-\s]{6,15}\d)\s+(.+)$"""
         )
@@ -216,7 +308,6 @@ object DeviceCommandParser {
             )
         }
 
-        // Pattern 4: Direct body without explicit recipient ("message pathao hello", "send message hello")
         val stripped = original
             .replace(Regex("""(?i)\b(send\s+a?\s*|whatsapp\s+|message\s+|sms\s+|text\s+|pathao\s*|koro\s*|dao\s*|মেসেজ\s*|পাঠাও\s*|করো\s*)+"""), " ")
             .trim()
@@ -245,7 +336,6 @@ object DeviceCommandParser {
     }
 
     private fun parseOpenApp(original: String, lower: String): DeviceCommand? {
-        // English prefix: "open X", "launch X", "start X"
         val enRegex = Regex("""(?i)^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+app)?$""")
         enRegex.find(original)?.let { match ->
             val rawTarget = match.groupValues[1].trim()
@@ -254,7 +344,6 @@ object DeviceCommandParser {
             }
         }
 
-        // Banglish/Hindi/Bengali suffix: "X kholo", "X open koro", "X chalu koro", "X খোলো", "X চালু করো"
         val suffixRegex = Regex(
             """^(.+?)\s+(?:app\s+)?(?:open\s+koro|open\s+karo|chalu\s+koro|chalu\s+karo|chalao|kholo|khule\s+dao|খোলো|খুলে\s+দাও|চালু\s+করো)$""",
             RegexOption.IGNORE_CASE
@@ -266,7 +355,6 @@ object DeviceCommandParser {
             }
         }
 
-        // Bengali prefix: "খোলো X"
         if (lower.startsWith("খোলো ")) {
             val rawTarget = original.substring("খোলো ".length).trim()
             if (rawTarget.isNotEmpty()) {

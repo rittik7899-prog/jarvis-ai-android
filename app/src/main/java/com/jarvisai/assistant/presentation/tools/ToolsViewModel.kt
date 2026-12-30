@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvisai.assistant.data.local.db.entity.ProviderConfigEntity
 import com.jarvisai.assistant.data.remote.AiStreamEvent
+import com.jarvisai.assistant.data.remote.WebToolsClient
 import com.jarvisai.assistant.data.repository.ChatRepository
 import com.jarvisai.assistant.data.repository.ProviderRepository
 import com.jarvisai.assistant.util.MediaExtractors
+import com.jarvisai.assistant.util.ResultWrapper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,9 +19,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class AiToolKind(val title: String, val subtitle: String) {
+    TRANSLATE("Translator", "EN • BN • HI & custom"),
+    WEB("Web & URL Reader", "Summarize URLs or search topics"),
     PDF("PDF Analyzer", "On-device text extraction"),
     IMAGE("Image Analyzer", "Vision model analysis"),
-    TRANSLATE("Translator", "EN • BN • HI & custom"),
     WRITING("Writing", "Draft, rewrite & polish"),
     CODING("Coding", "Write, debug & explain"),
     STUDY("Study", "Notes, summary & quiz")
@@ -46,7 +49,8 @@ data class ToolsUiState(
 class ToolsViewModel(
     private val context: Context,
     private val chatRepository: ChatRepository,
-    private val providerRepository: ProviderRepository
+    private val providerRepository: ProviderRepository,
+    private val webToolsClient: WebToolsClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ToolsUiState())
@@ -114,74 +118,101 @@ class ToolsViewModel(
 
     fun runTool(inputText: String) {
         val state = _uiState.value
-        val prompt: String
-        val systemPrompt: String
-        var imgB64: String? = null
-        var imgMime: String? = null
-
-        when (state.selectedTool) {
-            AiToolKind.PDF -> {
-                if (state.pdfExtractedText.isBlank()) {
-                    _uiState.update { it.copy(errorMessage = "Please select a PDF file first.") }
-                    return
-                }
-                val question = inputText.trim().ifEmpty { "Summarize the key points and action items from this PDF." }
-                systemPrompt = "You are a precise document analyst. Answer based strictly on the provided PDF text."
-                prompt = "Document: ${state.pdfFileName} (${state.pdfPageCount} pages)\n\n" +
-                    "Task: $question\n\nPDF Text:\n${state.pdfExtractedText}"
-            }
-
-            AiToolKind.IMAGE -> {
-                if (state.imageBase64.isNullOrBlank()) {
-                    _uiState.update { it.copy(errorMessage = "Please choose an image first.") }
-                    return
-                }
-                imgB64 = state.imageBase64
-                imgMime = state.imageMimeType
-                systemPrompt = "You are a helpful visual analysis assistant."
-                prompt = inputText.trim().ifEmpty { "Describe this image in detail and extract any visible text." }
-            }
-
-            AiToolKind.TRANSLATE -> {
-                if (inputText.isBlank()) {
-                    _uiState.update { it.copy(errorMessage = "Enter text to translate.") }
-                    return
-                }
-                systemPrompt = "You are an accurate multilingual translator fluent in English, Bengali, and Hindi."
-                prompt = "Translate the following text into ${state.targetLanguage}. Preserve tone and meaning:\n\n$inputText"
-            }
-
-            AiToolKind.WRITING -> {
-                if (inputText.isBlank()) {
-                    _uiState.update { it.copy(errorMessage = "Enter topic or draft text.") }
-                    return
-                }
-                systemPrompt = "You are an expert editor and writer."
-                prompt = "Mode: ${state.writingMode}\n\nInput:\n$inputText"
-            }
-
-            AiToolKind.CODING -> {
-                if (inputText.isBlank()) {
-                    _uiState.update { it.copy(errorMessage = "Describe the code task or paste code.") }
-                    return
-                }
-                systemPrompt = "You are a senior software engineer specializing in ${state.codingLanguage}."
-                prompt = "Language/Stack: ${state.codingLanguage}\n\nRequest:\n$inputText"
-            }
-
-            AiToolKind.STUDY -> {
-                if (inputText.isBlank()) {
-                    _uiState.update { it.copy(errorMessage = "Enter a topic or study notes.") }
-                    return
-                }
-                systemPrompt = "You are a clear and engaging study tutor."
-                prompt = "Study Mode: ${state.studyMode}\n\nTopic / Notes:\n$inputText"
-            }
-        }
-
         runJob?.cancel()
         _uiState.update { it.copy(isRunning = true, outputText = "", errorMessage = null) }
+
         runJob = viewModelScope.launch {
+            var prompt: String
+            var systemPrompt: String
+            var imgB64: String? = null
+            var imgMime: String? = null
+
+            when (state.selectedTool) {
+                AiToolKind.WEB -> {
+                    val trimmed = inputText.trim()
+                    if (trimmed.isEmpty()) {
+                        _uiState.update {
+                            it.copy(isRunning = false, errorMessage = "Enter a webpage URL (https://...) or a search topic.")
+                        }
+                        return@launch
+                    }
+                    val fetched = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                        webToolsClient.fetchUrlText(trimmed)
+                    } else {
+                        webToolsClient.searchWeb(trimmed)
+                    }
+                    when (fetched) {
+                        is ResultWrapper.Error -> {
+                            _uiState.update { it.copy(isRunning = false, errorMessage = fetched.message) }
+                            return@launch
+                        }
+                        is ResultWrapper.Success -> {
+                            systemPrompt = "You are a concise web research analyst. Summarize clearly using bullet points."
+                            prompt = "Query/URL: $trimmed\n\nExtracted Live Content:\n${fetched.data}"
+                        }
+                        ResultWrapper.Loading -> return@launch
+                    }
+                }
+
+                AiToolKind.PDF -> {
+                    if (state.pdfExtractedText.isBlank()) {
+                        _uiState.update { it.copy(isRunning = false, errorMessage = "Please select a PDF file first.") }
+                        return@launch
+                    }
+                    val question = inputText.trim().ifEmpty { "Summarize the key points and action items from this PDF." }
+                    systemPrompt = "You are a precise document analyst. Answer based strictly on the provided PDF text."
+                    prompt = "Document: ${state.pdfFileName} (${state.pdfPageCount} pages)\n\n" +
+                        "Task: $question\n\nPDF Text:\n${state.pdfExtractedText}"
+                }
+
+                AiToolKind.IMAGE -> {
+                    if (state.imageBase64.isNullOrBlank()) {
+                        _uiState.update { it.copy(isRunning = false, errorMessage = "Please choose an image first.") }
+                        return@launch
+                    }
+                    imgB64 = state.imageBase64
+                    imgMime = state.imageMimeType
+                    systemPrompt = "You are a helpful visual analysis assistant."
+                    prompt = inputText.trim().ifEmpty { "Describe this image in detail and extract any visible text." }
+                }
+
+                AiToolKind.TRANSLATE -> {
+                    if (inputText.isBlank()) {
+                        _uiState.update { it.copy(isRunning = false, errorMessage = "Enter text to translate.") }
+                        return@launch
+                    }
+                    systemPrompt = "You are an accurate multilingual translator fluent in English, Bengali, and Hindi."
+                    prompt = "Translate the following text into ${state.targetLanguage}. Preserve tone and meaning:\n\n$inputText"
+                }
+
+                AiToolKind.WRITING -> {
+                    if (inputText.isBlank()) {
+                        _uiState.update { it.copy(isRunning = false, errorMessage = "Enter topic or draft text.") }
+                        return@launch
+                    }
+                    systemPrompt = "You are an expert editor and writer."
+                    prompt = "Mode: ${state.writingMode}\n\nInput:\n$inputText"
+                }
+
+                AiToolKind.CODING -> {
+                    if (inputText.isBlank()) {
+                        _uiState.update { it.copy(isRunning = false, errorMessage = "Describe the code task or paste code.") }
+                        return@launch
+                    }
+                    systemPrompt = "You are a senior software engineer specializing in ${state.codingLanguage}."
+                    prompt = "Language/Stack: ${state.codingLanguage}\n\nRequest:\n$inputText"
+                }
+
+                AiToolKind.STUDY -> {
+                    if (inputText.isBlank()) {
+                        _uiState.update { it.copy(isRunning = false, errorMessage = "Enter a topic or study notes.") }
+                        return@launch
+                    }
+                    systemPrompt = "You are a clear and engaging study tutor."
+                    prompt = "Study Mode: ${state.studyMode}\n\nTopic / Notes:\n$inputText"
+                }
+            }
+
             chatRepository.streamSinglePrompt(
                 prompt = prompt,
                 systemPrompt = systemPrompt,
