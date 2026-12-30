@@ -97,7 +97,7 @@ class DeviceUtilitiesViewModel(
     }
 
     fun launchApp(app: LaunchableApp) {
-        val ok = controller.launchPackage(app.packageName)
+        val ok = controller.launchApp(app)
         if (!ok) {
             _uiState.update { it.copy(feedback = "Unable to launch ${app.label}.") }
         }

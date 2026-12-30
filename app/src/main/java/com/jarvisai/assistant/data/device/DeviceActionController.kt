@@ -34,7 +34,8 @@ import java.util.UUID
 
 data class LaunchableApp(
     val label: String,
-    val packageName: String
+    val packageName: String,
+    val activityName: String = ""
 )
 
 data class AudioVolumeSnapshot(
@@ -86,7 +87,8 @@ class DeviceActionController(
             .map { info ->
                 LaunchableApp(
                     label = info.loadLabel(pm).toString().trim(),
-                    packageName = info.activityInfo.packageName
+                    packageName = info.activityInfo.packageName,
+                    activityName = info.activityInfo.name.orEmpty()
                 )
             }
             .distinctBy { it.packageName }
@@ -125,21 +127,32 @@ class DeviceActionController(
     }
 
     suspend fun openAppByQuery(query: String): CommandExecutionResult {
-        val normalized = query.trim().lowercase()
+        val cleaned = query.trim()
+            .trimEnd('.', '!', '?', ',', ';', ':')
+            .lowercase()
+            .replace(Regex("""\b(app|the|please|open|launch|start)\b"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+        if (cleaned.isEmpty()) {
+            return CommandExecutionResult(false, "Please tell me which app to open.")
+        }
+
+        val candidates = expandAppSynonyms(cleaned)
         val apps = listLaunchableApps()
-        val match = apps.firstOrNull { it.label.equals(normalized, ignoreCase = true) }
-            ?: apps.firstOrNull { it.label.lowercase().startsWith(normalized) }
-            ?: apps.firstOrNull { it.label.lowercase().contains(normalized) }
-            ?: apps.firstOrNull { it.packageName.lowercase().contains(normalized) }
+        val match = findBestAppMatch(apps, candidates)
 
         if (match == null) {
+            if (cleaned == "settings" || cleaned == "setting") {
+                return openSystemSetting(SystemSettingTarget.GENERAL)
+            }
             return CommandExecutionResult(
                 executed = false,
                 message = "Could not find an installed app matching \"$query\"."
             )
         }
 
-        val launched = launchPackage(match.packageName)
+        val launched = launchApp(match)
         return if (launched) {
             CommandExecutionResult(true, "Opening ${match.label}.")
         } else {
@@ -147,10 +160,63 @@ class DeviceActionController(
         }
     }
 
-    fun launchPackage(packageName: String): Boolean {
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun launchApp(app: LaunchableApp): Boolean {
+        val pm = context.packageManager
+        val launchIntent = pm.getLaunchIntentForPackage(app.packageName)
+            ?: if (app.activityName.isNotBlank()) {
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    setClassName(app.packageName, app.activityName)
+                }
+            } else {
+                null
+            }
+        if (launchIntent == null) return false
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         return runCatching { context.startActivity(launchIntent) }.isSuccess
+    }
+
+    fun launchPackage(packageName: String): Boolean {
+        return launchApp(LaunchableApp(label = packageName, packageName = packageName))
+    }
+
+    private fun findBestAppMatch(apps: List<LaunchableApp>, candidates: List<String>): LaunchableApp? {
+        for (q in candidates) {
+            val qCompact = q.replace(" ", "")
+            apps.firstOrNull { it.label.equals(q, ignoreCase = true) }?.let { return it }
+            apps.firstOrNull { it.label.lowercase().replace(" ", "") == qCompact }?.let { return it }
+        }
+        for (q in candidates) {
+            val qCompact = q.replace(" ", "")
+            apps.firstOrNull { it.label.lowercase().startsWith(q) }?.let { return it }
+            apps.firstOrNull { it.label.lowercase().replace(" ", "").startsWith(qCompact) }?.let { return it }
+        }
+        for (q in candidates) {
+            val qCompact = q.replace(" ", "")
+            apps.firstOrNull { it.label.lowercase().contains(q) }?.let { return it }
+            apps.firstOrNull { it.label.lowercase().replace(" ", "").contains(qCompact) }?.let { return it }
+            apps.firstOrNull { it.packageName.lowercase().contains(qCompact) }?.let { return it }
+        }
+        return null
+    }
+
+    private fun expandAppSynonyms(q: String): List<String> {
+        val extras = when (q) {
+            "gallery", "photo" -> listOf("photos", "album", "mi gallery")
+            "phone", "dialer", "call" -> listOf("phone", "dialer", "contacts")
+            "message", "messages", "sms" -> listOf("messages", "messaging", "android.apps.messaging")
+            "play store", "playstore", "store" -> listOf("google play store", "play store", "vending")
+            "browser", "internet" -> listOf("chrome", "browser", "brave", "firefox")
+            "file", "files", "file manager" -> listOf("files", "file manager", "my files")
+            "music" -> listOf("yt music", "youtube music", "music", "spotify")
+            "calc" -> listOf("calculator")
+            "yt" -> listOf("youtube")
+            "wa", "whats app" -> listOf("whatsapp")
+            "insta" -> listOf("instagram")
+            "fb" -> listOf("facebook")
+            else -> emptyList()
+        }
+        return (listOf(q) + extras).distinct()
     }
 
     private fun openMessageComposer(cmd: DeviceCommand.SendMessage): CommandExecutionResult {

@@ -155,6 +155,13 @@ fun ChatScreen(
                     ?: "Free AI Ready",
                 onBack = onBack,
                 actions = {
+                    IconButton(onClick = viewModel::toggleAutoSpeak) {
+                        Icon(
+                            imageVector = if (uiState.autoSpeakEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                            contentDescription = "Toggle Auto-Speak",
+                            tint = if (uiState.autoSpeakEnabled) ext.green else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     IconButton(onClick = onOpenProviders) {
                         Icon(Icons.Rounded.Key, contentDescription = "Providers", tint = ext.cyan)
                     }

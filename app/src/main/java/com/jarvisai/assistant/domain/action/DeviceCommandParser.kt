@@ -46,9 +46,8 @@ sealed interface DeviceCommand {
 }
 
 /**
- * Pure Kotlin natural-language intent parser for local Android device commands,
- * web searches, weather, maps, messaging, and telemetry across English, Banglish,
- * Bengali, and Hindi phrasing.
+ * Natural-language intent parser for local Android device commands across
+ * English, Banglish, Bengali, and Hindi phrasing.
  */
 object DeviceCommandParser {
 
@@ -67,37 +66,56 @@ object DeviceCommandParser {
         "ইনস্টাগ্রাম" to "instagram",
         "ফেসবুক" to "facebook",
         "ম্যাপস" to "maps",
-        "জিমেইল" to "gmail"
+        "জিমেইল" to "gmail",
+        "প্লে স্টোর" to "play store"
     )
 
     fun parse(rawInput: String): DeviceCommand? {
-        val text = rawInput.trim()
-        if (text.isEmpty()) return null
-        val lower = text.lowercase()
+        val cleaned = cleanSpeechNoise(rawInput)
+        if (cleaned.isEmpty()) return null
+        val lower = cleaned.lowercase()
 
         parseTorch(lower)?.let { return it }
         parseVolume(lower)?.let { return it }
         parseBatteryOrTime(lower)?.let { return it }
-        parseWeather(text, lower)?.let { return it }
-        parseYouTubeSearch(text, lower)?.let { return it }
-        parseWebSearch(text, lower)?.let { return it }
-        parseMapNavigation(text, lower)?.let { return it }
+        parseWeather(cleaned, lower)?.let { return it }
+        parseYouTubeSearch(cleaned, lower)?.let { return it }
+        parseWebSearch(cleaned, lower)?.let { return it }
+        parseMapNavigation(cleaned, lower)?.let { return it }
         parseSystemSetting(lower)?.let { return it }
-        parseReminder(text, lower)?.let { return it }
-        parseSaveMemory(text, lower)?.let { return it }
-        parseSendEmail(text, lower)?.let { return it }
-        parseSendMessage(text, lower)?.let { return it }
-        parseDial(text, lower)?.let { return it }
-        parseOpenApp(text, lower)?.let { return it }
+        parseReminder(cleaned, lower)?.let { return it }
+        parseSaveMemory(cleaned, lower)?.let { return it }
+        parseSendEmail(cleaned, lower)?.let { return it }
+        parseSendMessage(cleaned, lower)?.let { return it }
+        parseDial(cleaned, lower)?.let { return it }
+        parseOpenApp(cleaned, lower)?.let { return it }
 
         return null
+    }
+
+    private fun cleanSpeechNoise(raw: String): String {
+        var s = raw.trim()
+            .trimEnd('.', '!', '?', ',', ';', ':', '"', '\'')
+            .trim()
+
+        val leadingNoise = Regex(
+            """(?i)^(?:hey\s+jarvis|ok\s+jarvis|jarvis|hello\s+jarvis|please|can\s+you|could\s+you|would\s+you|amake|amar\s+jonno|ekbar|bhai|bro)[,\s]+"""
+        )
+        repeat(3) {
+            s = leadingNoise.replace(s, "").trim()
+        }
+        val trailingNoise = Regex("""(?i)\s+(?:please|for\s+me|right\s+now|now|bhai|bro|to|na)$""")
+        repeat(2) {
+            s = trailingNoise.replace(s, "").trim()
+        }
+        return s.trimEnd('.', '!', '?', ',').trim()
     }
 
     private fun parseTorch(lower: String): DeviceCommand? {
         val mentionsLight = lower.contains("flashlight") || lower.contains("torch") ||
             lower.contains("টর্চ") || lower.contains("লাইট") ||
             (lower.contains("light") && (lower.contains("turn on") || lower.contains("turn off") ||
-                lower.contains("on koro") || lower.contains("off koro") ||
+                lower.contains("on kor") || lower.contains("off kor") ||
                 lower.contains("chalu") || lower.contains("bondho")))
         if (!mentionsLight) return null
 
@@ -158,7 +176,9 @@ object DeviceCommandParser {
     private fun parseYouTubeSearch(original: String, lower: String): DeviceCommand? {
         val en = Regex("""(?i)^(?:search\s+youtube\s+(?:for\s+)?|play\s+(.+?)\s+on\s+youtube)$""").find(original)
         if (en != null) {
-            val q = (en.groupValues[1].ifBlank { original.substringAfter("youtube", "").replace(Regex("""(?i)^\s*for\s+"""), "") }).trim()
+            val q = (en.groupValues[1].ifBlank {
+                original.substringAfter("youtube", "").replace(Regex("""(?i)^\s*for\s+"""), "")
+            }).trim()
             if (q.isNotBlank()) return DeviceCommand.SearchYouTube(q)
         }
         if (lower.startsWith("search youtube ")) {
@@ -266,15 +286,18 @@ object DeviceCommandParser {
             lower.contains("send sms") || lower.contains("send text") ||
             lower.startsWith("message ") || lower.startsWith("sms ") ||
             lower.contains("message pathao") || lower.contains("message koro") ||
-            lower.contains("sms pathao") || lower.contains("sms koro") ||
-            lower.contains("মেসেজ পাঠাও") || lower.contains("মেসেজ করো") ||
+            lower.contains("message kor") || lower.contains("sms pathao") ||
+            lower.contains("sms koro") || lower.contains("মেসেজ পাঠাও") ||
+            lower.contains("মেসেজ করো") ||
             (isWhatsapp && (lower.contains("message") || lower.contains("send") ||
-                lower.contains("pathao") || lower.contains("koro") || lower.contains("bol")))
+                lower.contains("pathao") || lower.contains("koro") ||
+                lower.contains("kor") || lower.contains("bol") || lower.contains("to ")))
 
         if (!isMessageIntent) return null
 
         val platform = if (isWhatsapp) MessagePlatform.WHATSAPP else MessagePlatform.SMS_OR_DEFAULT
 
+        // 1. "send [whatsapp] message to <recipient> saying/that/: <body>"
         val toSayingRegex = Regex(
             """(?i)(?:send\s+(?:a\s+)?(?:whatsapp\s+)?(?:message|sms|text)\s+to|whatsapp\s+to|message\s+to|sms\s+to|whatsapp)\s+([+\d\w\s]{2,30}?)\s+(?:saying|that|:|-)\s+(.+)$"""
         )
@@ -286,8 +309,9 @@ object DeviceCommandParser {
             }
         }
 
+        // 2. Banglish "<recipient> ke [whatsapp] message/sms koro/pathao/dao <body>"
         val banglishToRegex = Regex(
-            """(?i)^([+\d\w\s]{2,30}?)\s+ke\s+(?:whatsapp\s+)?(?:message|sms)\s+(?:koro|pathao|dao)\s+(.+)$"""
+            """(?i)^([+\d\w\s]{2,30}?)\s+ke\s+(?:whatsapp\s+)?(?:message|sms)\s+(?:koro|kor|pathao|dao)\s*(.*)$"""
         )
         banglishToRegex.find(original)?.let { match ->
             return DeviceCommand.SendMessage(
@@ -297,8 +321,9 @@ object DeviceCommandParser {
             )
         }
 
+        // 3. Phone number + message ("sms 9876543210 hello" or "send message to 9876543210 hi")
         val phoneMsgRegex = Regex(
-            """(?i)(?:send\s+(?:whatsapp\s+)?(?:message|sms)\s+(?:to\s+)?|whatsapp\s+|message\s+|sms\s+)(\+?\d[\d\-\s]{6,15}\d)\s+(.+)$"""
+            """(?i)(?:send\s+(?:a\s+)?(?:whatsapp\s+)?(?:message|sms)\s+(?:to\s+)?|whatsapp\s+(?:to\s+)?|message\s+(?:to\s+)?|sms\s+(?:to\s+)?)(\+?\d[\d\-\s]{6,15}\d)\s*(.*)$"""
         )
         phoneMsgRegex.find(original)?.let { match ->
             return DeviceCommand.SendMessage(
@@ -308,8 +333,20 @@ object DeviceCommandParser {
             )
         }
 
+        // 4. "send [whatsapp] message to <name>" (with optional single-word name and optional body without 'saying')
+        val toNameRegex = Regex(
+            """(?i)^(?:send\s+(?:a\s+)?(?:whatsapp\s+)?(?:message|sms|text)\s+to|whatsapp\s+to|message\s+to|sms\s+to)\s+([A-Za-z]+)(?:\s+(.+))?$"""
+        )
+        toNameRegex.find(original)?.let { match ->
+            return DeviceCommand.SendMessage(
+                platform = platform,
+                recipient = match.groupValues[1].trim(),
+                body = match.groupValues[2].trim()
+            )
+        }
+
         val stripped = original
-            .replace(Regex("""(?i)\b(send\s+a?\s*|whatsapp\s+|message\s+|sms\s+|text\s+|pathao\s*|koro\s*|dao\s*|মেসেজ\s*|পাঠাও\s*|করো\s*)+"""), " ")
+            .replace(Regex("""(?i)\b(send\s+a?\s*|whatsapp\s+|message\s+|sms\s+|text\s+|pathao\s*|koro\s*|kor\s*|dao\s*|মেসেজ\s*|পাঠাও\s*|করো\s*)+"""), " ")
             .trim()
         return DeviceCommand.SendMessage(
             platform = platform,
@@ -324,7 +361,7 @@ object DeviceCommandParser {
             val target = enDial.groupValues[1].trim()
             if (target.isNotEmpty()) return DeviceCommand.DialNumber(target)
         }
-        val bnDial = Regex("""(?i)^(.+?)\s+(?:ke\s+)?(?:call|phone)\s+(?:koro|dao|lagao)$""").find(original)
+        val bnDial = Regex("""(?i)^(.+?)\s+(?:ke\s+)?(?:call|phone)\s+(?:koro|kor|dao|lagao)$""").find(original)
         if (bnDial != null) {
             val target = bnDial.groupValues[1].trim()
             if (target.isNotEmpty()) return DeviceCommand.DialNumber(target)
@@ -336,33 +373,42 @@ object DeviceCommandParser {
     }
 
     private fun parseOpenApp(original: String, lower: String): DeviceCommand? {
-        val enRegex = Regex("""(?i)^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+app)?$""")
+        val enRegex = Regex(
+            """(?i)^(?:open\s+koro|open\s+kor|open\s+kro|chalu\s+koro|chalu\s+kor|open|launch|start|kholo|khulo)\s+(?:the\s+)?(.+?)(?:\s+(?:app|ta|ti))?$"""
+        )
         enRegex.find(original)?.let { match ->
-            val rawTarget = match.groupValues[1].trim()
+            val rawTarget = cleanAppTarget(match.groupValues[1])
             if (rawTarget.isNotEmpty() && !rawTarget.contains("file", ignoreCase = true)) {
                 return DeviceCommand.OpenApp(normalizeAlias(rawTarget))
             }
         }
 
         val suffixRegex = Regex(
-            """^(.+?)\s+(?:app\s+)?(?:open\s+koro|open\s+karo|chalu\s+koro|chalu\s+karo|chalao|kholo|khule\s+dao|খোলো|খুলে\s+দাও|চালু\s+করো)$""",
+            """^(.+?)\s+(?:(?:app|ta|ti)\s+)?(?:open\s+kore\s+dao|open\s+koro|open\s+kor|open\s+kro|open\s+karo|open|chalu\s+koro|chalu\s+kor|chalu\s+karo|chalu|chalao|khule\s+dao|khule\s+de|kholo|khulo|khul|খোলো|খুলে\s+দাও|চালু\s+করো|ওপেন\s+করো)$""",
             RegexOption.IGNORE_CASE
         )
         suffixRegex.find(original)?.let { match ->
-            val rawTarget = match.groupValues[1].trim()
+            val rawTarget = cleanAppTarget(match.groupValues[1])
             if (rawTarget.isNotEmpty()) {
                 return DeviceCommand.OpenApp(normalizeAlias(rawTarget))
             }
         }
 
         if (lower.startsWith("খোলো ")) {
-            val rawTarget = original.substring("খোলো ".length).trim()
+            val rawTarget = cleanAppTarget(original.substring("খোলো ".length))
             if (rawTarget.isNotEmpty()) {
                 return DeviceCommand.OpenApp(normalizeAlias(rawTarget))
             }
         }
 
         return null
+    }
+
+    private fun cleanAppTarget(raw: String): String {
+        return raw.trim()
+            .replace(Regex("""(?i)\b(app|ta|ti|the)\b"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
     }
 
     private fun normalizeAlias(raw: String): String {

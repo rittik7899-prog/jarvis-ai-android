@@ -33,6 +33,7 @@ class AppPreferences(private val context: Context) {
         val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
         val AUTO_FALLBACK_FREE_AI = booleanPreferencesKey("auto_fallback_free_ai")
         val HUD_SFX_ENABLED = booleanPreferencesKey("hud_sfx_enabled")
+        val CHAT_AUTO_SPEAK = booleanPreferencesKey("chat_auto_speak")
     }
 
     private val safeData: Flow<Preferences> = context.appPreferencesDataStore.data
@@ -74,6 +75,10 @@ class AppPreferences(private val context: Context) {
 
     val hudSfxEnabled: Flow<Boolean> = safeData.map { prefs ->
         prefs[Keys.HUD_SFX_ENABLED] ?: true
+    }
+
+    val chatAutoSpeak: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.CHAT_AUTO_SPEAK] ?: true
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
@@ -124,6 +129,12 @@ class AppPreferences(private val context: Context) {
     suspend fun setHudSfxEnabled(enabled: Boolean) {
         context.appPreferencesDataStore.edit { prefs ->
             prefs[Keys.HUD_SFX_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setChatAutoSpeak(enabled: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs[Keys.CHAT_AUTO_SPEAK] = enabled
         }
     }
 }

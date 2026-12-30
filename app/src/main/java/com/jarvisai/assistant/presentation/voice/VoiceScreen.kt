@@ -1,7 +1,10 @@
 package com.jarvisai.assistant.presentation.voice
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -95,6 +98,37 @@ fun VoiceScreen(
         hasMicPermission = granted
         if (granted) {
             viewModel.startListening()
+        }
+    }
+
+    val speechPopupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                viewModel.processSpokenQuery(spoken)
+            }
+        }
+    }
+
+    fun launchSystemVoicePopup() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, uiState.selectedLanguageTag)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to JARVIS")
+        }
+        runCatching { speechPopupLauncher.launch(intent) }
+    }
+
+    LaunchedEffect(uiState.shouldLaunchSystemSpeechFallback) {
+        if (uiState.shouldLaunchSystemSpeechFallback) {
+            viewModel.consumeSystemSpeechFallback()
+            launchSystemVoicePopup()
         }
     }
 
@@ -229,6 +263,12 @@ fun VoiceScreen(
                             Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Replay")
+                        }
+                    } else {
+                        OutlinedButton(onClick = { launchSystemVoicePopup() }) {
+                            Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Voice Popup")
                         }
                     }
                 }

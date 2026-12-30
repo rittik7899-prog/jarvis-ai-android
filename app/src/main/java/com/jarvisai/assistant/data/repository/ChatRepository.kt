@@ -295,6 +295,22 @@ class ChatRepository(
             append(overridePrompt?.takeIf { it.isNotBlank() } ?: profile.systemPrompt)
             append("\nPreferred user language tag: ").append(preferredLang)
             append("\nResponse style preference: ").append(profile.responseLength)
+            append(
+                "\n\nDevice Action Capability: You are JARVIS running natively on Android. " +
+                    "When the user asks you to open an app, send a message, dial, toggle flashlight, " +
+                    "search YouTube/web, open maps, or set a reminder, perform it by adding an exact " +
+                    "tag at the end of your reply:\n" +
+                    "[[ACTION:OPEN_APP|app_name]]\n" +
+                    "[[ACTION:SEND_WHATSAPP|recipient_or_empty|message_text]]\n" +
+                    "[[ACTION:SEND_SMS|recipient_or_empty|message_text]]\n" +
+                    "[[ACTION:DIAL|phone_or_name]]\n" +
+                    "[[ACTION:TORCH|on]] or [[ACTION:TORCH|off]]\n" +
+                    "[[ACTION:YOUTUBE|search_query]]\n" +
+                    "[[ACTION:WEB_SEARCH|query]]\n" +
+                    "[[ACTION:MAP|place]]\n" +
+                    "[[ACTION:REMINDER|minutes_integer|title]]\n" +
+                    "Only include an [[ACTION:...]] tag when the user clearly requested that action."
+            )
             if (memories.isNotEmpty()) {
                 append("\n\nUser-saved opt-in memory context:")
                 memories.forEach { m ->

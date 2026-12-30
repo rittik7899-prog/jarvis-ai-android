@@ -20,6 +20,18 @@ class DeviceCommandParserTest {
         val bn = DeviceCommandParser.parse("হোয়াটসঅ্যাপ খোলো")
         assertTrue(bn is DeviceCommand.OpenApp)
         assertEquals("whatsapp", (bn as DeviceCommand.OpenApp).appQuery)
+
+        val natural = DeviceCommandParser.parse("Hey JARVIS, please open Play Store.")
+        assertTrue(natural is DeviceCommand.OpenApp)
+        assertEquals("Play Store", (natural as DeviceCommand.OpenApp).appQuery)
+
+        val banglishSuffix = DeviceCommandParser.parse("YouTube open")
+        assertTrue(banglishSuffix is DeviceCommand.OpenApp)
+        assertEquals("YouTube", (banglishSuffix as DeviceCommand.OpenApp).appQuery)
+
+        val shortBanglish = DeviceCommandParser.parse("amake camera khule dao")
+        assertTrue(shortBanglish is DeviceCommand.OpenApp)
+        assertEquals("camera", (shortBanglish as DeviceCommand.OpenApp).appQuery)
     }
 
     @Test

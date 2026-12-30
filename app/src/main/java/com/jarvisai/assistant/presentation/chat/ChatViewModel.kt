@@ -3,8 +3,6 @@ package com.jarvisai.assistant.presentation.chat
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvisai.assistant.data.device.DeviceActionController
@@ -16,9 +14,12 @@ import com.jarvisai.assistant.data.remote.AiStreamEvent
 import com.jarvisai.assistant.data.repository.ChatRepository
 import com.jarvisai.assistant.data.repository.PersonalityRepository
 import com.jarvisai.assistant.data.repository.ProviderRepository
+import com.jarvisai.assistant.domain.action.AgentActionParser
 import com.jarvisai.assistant.domain.action.DeviceCommandParser
+import com.jarvisai.assistant.util.Constants
 import com.jarvisai.assistant.util.HudSoundEffects
 import com.jarvisai.assistant.util.MediaExtractors
+import com.jarvisai.assistant.util.TtsSpeaker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,8 +27,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Locale
-import java.util.UUID
 
 data class PendingAttachment(
     val label: String,
@@ -47,6 +46,7 @@ data class ChatUiState(
     val customSystemPromptOverride: String = "",
     val pendingAttachment: PendingAttachment? = null,
     val webSearchEnabled: Boolean = false,
+    val autoSpeakEnabled: Boolean = true,
     val speakingMessageId: String? = null,
     val statusBanner: String? = null
 )
@@ -66,34 +66,17 @@ class ChatViewModel(
 
     private var messagesJob: Job? = null
     private var streamJob: Job? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private val ttsSpeaker = TtsSpeaker(context)
     private var consumedInitialPrompt: String? = null
 
     init {
-        refreshContext()
-        initTts()
-    }
-
-    private fun initTts() {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
-            }
+        ttsSpeaker.onDone = { _uiState.update { it.copy(speakingMessageId = null) } }
+        ttsSpeaker.onError = { _uiState.update { it.copy(speakingMessageId = null) } }
+        viewModelScope.launch {
+            val autoSpeak = appPreferences.chatAutoSpeak.first()
+            _uiState.update { it.copy(autoSpeakEnabled = autoSpeak) }
         }
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) = Unit
-            override fun onDone(utteranceId: String?) {
-                _uiState.update { it.copy(speakingMessageId = null) }
-            }
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                _uiState.update { it.copy(speakingMessageId = null) }
-            }
-            override fun onError(utteranceId: String?, errorCode: Int) {
-                _uiState.update { it.copy(speakingMessageId = null) }
-            }
-        })
+        refreshContext()
     }
 
     fun refreshContext() {
@@ -134,6 +117,7 @@ class ChatViewModel(
     fun startNewConversation() {
         messagesJob?.cancel()
         streamJob?.cancel()
+        ttsSpeaker.stop()
         _uiState.update {
             it.copy(
                 conversationId = null,
@@ -141,6 +125,7 @@ class ChatViewModel(
                 messages = emptyList(),
                 streamingText = "",
                 isStreaming = false,
+                speakingMessageId = null,
                 pendingAttachment = null
             )
         }
@@ -170,6 +155,16 @@ class ChatViewModel(
 
     fun toggleWebSearch() {
         _uiState.update { it.copy(webSearchEnabled = !it.webSearchEnabled) }
+    }
+
+    fun toggleAutoSpeak() {
+        val next = !_uiState.value.autoSpeakEnabled
+        _uiState.update { it.copy(autoSpeakEnabled = next) }
+        if (!next) {
+            ttsSpeaker.stop()
+            _uiState.update { it.copy(speakingMessageId = null) }
+        }
+        viewModelScope.launch { appPreferences.setChatAutoSpeak(next) }
     }
 
     fun attachImage(uri: Uri) {
@@ -225,6 +220,7 @@ class ChatViewModel(
         if (trimmed.isEmpty() && attachment == null) return
         if (_uiState.value.isStreaming) return
 
+        ttsSpeaker.stop()
         hudSoundEffects.playSend()
 
         viewModelScope.launch {
@@ -256,7 +252,7 @@ class ChatViewModel(
                 val localCommand = DeviceCommandParser.parse(trimmed)
                 if (localCommand != null) {
                     val result = deviceActionController.executeCommand(localCommand)
-                    chatRepository.appendMessage(
+                    val saved = chatRepository.appendMessage(
                         conversationId = convId,
                         role = "assistant",
                         content = result.message,
@@ -264,6 +260,9 @@ class ChatViewModel(
                         isError = !result.executed
                     )
                     if (result.executed) hudSoundEffects.playComplete() else hudSoundEffects.playError()
+                    if (_uiState.value.autoSpeakEnabled) {
+                        speakMessageInternal(saved.id, result.message)
+                    }
                     return@launch
                 }
             }
@@ -298,18 +297,39 @@ class ChatViewModel(
             ).collect { event ->
                 when (event) {
                     is AiStreamEvent.Delta -> {
-                        _uiState.update { it.copy(streamingText = it.streamingText + event.text) }
+                        _uiState.update {
+                            val updated = (it.streamingText + event.text).substringBefore("[[ACTION:")
+                            it.copy(streamingText = updated)
+                        }
                     }
                     is AiStreamEvent.Completed -> {
                         completed = true
                         _uiState.update { it.copy(isStreaming = false, streamingText = "") }
                         hudSoundEffects.playComplete()
-                        chatRepository.appendMessage(
+
+                        val parsed = AgentActionParser.extractAndStrip(event.fullText)
+                        val actionResults = parsed.commands.map { cmd ->
+                            deviceActionController.executeCommand(cmd)
+                        }
+                        val finalBody = buildString {
+                            if (parsed.cleanText.isNotBlank()) append(parsed.cleanText)
+                            if (actionResults.isNotEmpty()) {
+                                if (isNotEmpty()) append("\n\n")
+                                actionResults.forEach { res ->
+                                    append(if (res.executed) "✓ " else "⚠ ").append(res.message).append("\n")
+                                }
+                            }
+                        }.trim().ifBlank { "Done." }
+
+                        val saved = chatRepository.appendMessage(
                             conversationId = conversationId,
                             role = "assistant",
-                            content = event.fullText,
+                            content = finalBody,
                             providerLabel = providerLabel
                         )
+                        if (_uiState.value.autoSpeakEnabled) {
+                            speakMessageInternal(saved.id, finalBody)
+                        }
                     }
                     is AiStreamEvent.Error -> {
                         completed = true
@@ -379,23 +399,22 @@ class ChatViewModel(
 
     fun toggleSpeakMessage(message: ChatMessageEntity) {
         if (_uiState.value.speakingMessageId == message.id) {
-            runCatching { tts?.stop() }
+            ttsSpeaker.stop()
             _uiState.update { it.copy(speakingMessageId = null) }
             return
         }
-        if (!ttsReady) return
         viewModelScope.launch {
-            val langTag = appPreferences.preferredLanguage.first()
-            tts?.language = Locale.forLanguageTag(langTag)
-            val clean = message.content
-                .replace(Regex("""```[\s\S]*?```"""), " code block ")
-                .replace("*", "")
-                .replace("#", "")
-                .trim()
-            if (clean.isNotEmpty()) {
-                _uiState.update { it.copy(speakingMessageId = message.id) }
-                tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
-            }
+            speakMessageInternal(message.id, message.content)
+        }
+    }
+
+    private suspend fun speakMessageInternal(messageId: String, text: String) {
+        val langTag = runCatching { appPreferences.preferredLanguage.first() }
+            .getOrDefault(Constants.LANG_EN_US)
+        _uiState.update { it.copy(speakingMessageId = messageId) }
+        val started = ttsSpeaker.speak(text, langTag)
+        if (!started) {
+            _uiState.update { it.copy(speakingMessageId = null) }
         }
     }
 
@@ -413,10 +432,6 @@ class ChatViewModel(
     override fun onCleared() {
         super.onCleared()
         streamJob?.cancel()
-        runCatching {
-            tts?.stop()
-            tts?.shutdown()
-        }
-        tts = null
+        ttsSpeaker.shutdown()
     }
 }
